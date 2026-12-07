@@ -136,6 +136,12 @@ namespace BuildAlimi
         {
             Cur = null;
             foreach (Cand c in Cands) if (c.Nx > maxX && c.Ny > maxY) { Cur = c; break; }
+            if (Cur != null) return;
+            // 맞는 후보가 없으면: 무늬가 2·3칸마다 되풀이된 것 → 점수 높은 후보를 2·3배로 촘촘하게 (북방39: 95×60 → 190×120)
+            for (int k = 2; k <= 3 && Cur == null; k++)
+                foreach (Cand c in Cands)
+                    if (c.Nx * k > maxX && c.Ny * k > maxY)
+                    { Cur = new Cand { Nx = c.Nx * k, Ny = c.Ny * k, Tx = c.Tx / k, Ty = c.Ty / k, Score = c.Score }; break; }
         }
 
         static readonly Dictionary<string, PicGrid> cache = new Dictionary<string, PicGrid>();
@@ -198,7 +204,8 @@ namespace BuildAlimi
 
         public static void ResetForTest() { cache.Clear(); seen = null; }
 
-        public const float MinScore = 0.02f;
+        // 크게 줄인 그림(북방: 폭 900px에 150칸)은 바닥 무늬가 흐려 점수가 낮음 → 기준을 낮게
+        public static float MinScore = 0.0075f;
         public static System.Text.StringBuilder Debug;
 
         public static PicGrid Analyze(Bitmap pic)
@@ -252,17 +259,20 @@ namespace BuildAlimi
                 dy[d] = n > 0 ? s / n : 0;
             }
             // 4) 가로 칸 수 N 후보마다: 세로도 정수 칸으로 떨어지고(정사각형 칸), 칸 크기의 1·2·3배에서 차이가 움푹 꺼질수록 좋음
-            for (int nx = 5; nx <= W / 5; nx++)
+            for (int nx = 5; nx <= W / 4; nx++) // 한 칸 4px까지 (북방39: 폭 900px에 190칸)
             {
                 float tx = W / (float)nx;
                 if (tx * 3 + 4 > maxD) continue;
                 int ny = (int)Math.Round(H / tx);
-                if (ny < 3 || Math.Abs(H / tx - ny) > 0.2f) continue;
+                // 맵 크기는 대개 5의 배수(150×120, 100×100 …) → 그런 후보는 조금 더 너그럽게 받고 가산점
+                bool round = nx % 5 == 0 && ny % 5 == 0;
+                if (ny < 3 || Math.Abs(H / tx - ny) > (round ? 0.35f : 0.2f)) continue;
                 float ty = H / (float)ny;
                 float sc = 0;
                 for (int k = 1; k <= 3; k++) sc += DipAt(dx, k * tx) + DipAt(dy, k * ty);
                 sc /= 6;
-                if (sc >= MinScore) res.Cands.Add(new Cand { Nx = nx, Ny = ny, Tx = tx, Ty = ty, Score = sc });
+                if (round) sc *= 1.3f;
+                if (sc >= (round ? MinScore * 0.65f : MinScore)) res.Cands.Add(new Cand { Nx = nx, Ny = ny, Tx = tx, Ty = ty, Score = sc });
             }
             res.Cands.Sort(delegate(Cand a, Cand b) { return b.Score.CompareTo(a.Score); });
             // 바닥 무늬가 두 칸마다 되풀이되면 '두 칸 묶음'이 1등이 됨. 진짜 칸이 그 절반이면
