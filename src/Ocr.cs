@@ -93,43 +93,26 @@ namespace BuildAlimi
             return list;
         }
 
-        // 화면 캡처 → 최종 판정 (cur = 지금 굴, next = 다음 굴, isValid = 빌드에 있는 굴인지)
-        // 1) 전에 배운 글자 모양으로 읽음 (빠르고 1/7, 8/B 헷갈림 없음)
-        // 2) 모르는 맵·숫자면 Windows OCR. OCR이 확실하게 읽으면 그 모양을 배움
-        // 3) 모양으로 읽을 때도 가끔(VerifyEvery번에 한 번) OCR로 확인해서, 확실히 다르면 그 숫자 모양을 잊음
-        public static bool UseShape = true;
-        public const int VerifyEvery = 10;
-        static int shapeHits;
+        // 화면 캡처 → 굴 번호 (cur·next·isValid 는 예전 OCR 투표용 인자, 지금은 쓰지 않음)
+        // 맵 이름 끝 숫자를 게임 글꼴에서 뽑은 숫자 그림과 맞춰 읽음 (MapDigits). OCR은 쓰지 않음:
+        // OCR은 이 글꼴의 1을 7로, 9를 "닌"으로 읽는 등 틀리는 일이 잦았음
+        public const string MethodDigits = "숫자 그림";
 
         public static OcrResultInfo Recognize(Bitmap src, int cur, int next, Func<int, bool> isValid)
         {
-            MapShapeResult sh = null;
-            if (UseShape)
+            MapDigitsResult r = null;
+            try { r = MapDigits.Read(src); } catch { r = null; }
+            var info = new OcrResultInfo { Method = MethodDigits };
+            if (r == null)
             {
-                try { sh = MapShape.Read(src); } catch { sh = null; }
-                if (sh != null && isValid != null && !isValid(sh.Stage)) sh = null;
-                if (sh != null && (++shapeHits % VerifyEvery) != 0) return FromShape(sh, null);
+                info.Text = "굴 번호 없음";
+                info.Candidates.Add(new OcrCandidate { Variant = MethodDigits, Text = "(못 읽음)" });
+                return info;
             }
-            OcrResultInfo info = Decide(ReadAll(src), cur, next, isValid);
-            // 배운 이름 뒤의 숫자 칸 수와 OCR 숫자 자리 수가 다르면 (예: 20인데 "2") 자리 수가 맞는 후보로 바꾸거나 버림
-            if (UseShape && info.Stage >= 0)
-            {
-                int dc = -1;
-                try { dc = MapShape.DigitCount(src); } catch { }
-                if (dc > 0 && info.Digits.Length != dc) FixDigitCount(info, dc, isValid);
-            }
-            bool solid = IsSolid(info) && (isValid == null || isValid(info.Stage));
-            if (sh != null)
-            {
-                // 확인용 OCR 결과
-                if (solid && info.Stage != sh.Stage) { MapShape.Forget(sh.Digits); info.Method = "OCR (모양 다시 배움)"; return info; }
-                // 굴 번호는 같은데 앞번호가 다르면 (5-2 ↔ 6-2) OCR 결과를 씀
-                if (solid && FloorOf(info.Text) != FloorOf(sh.Prefix + sh.Digits)) { info.Method = "OCR (앞번호 다름)"; return info; }
-                return FromShape(sh, info.Candidates);
-            }
-            // 배우기: 모든 방식이 같은 값(확실)이거나, 진짜 숫자 표가 가장 많고 빌드 순서(지금/다음 굴)와도 맞을 때
-            bool agreed = !solid && info.Stage >= 0 && (isValid == null || isValid(info.Stage)) && (info.Stage == cur || info.Stage == next) && StrongLead(info);
-            if ((solid || agreed) && UseShape) { try { MapShape.Learn(src, info.Digits, PrefixOf(info.Text)); } catch { } }
+            info.Text = r.Label + "굴";            // "5-19굴" → FloorOf 가 앞번호 5 를 꺼냄
+            info.Stage = r.Stage;
+            info.Digits = r.Stage.ToString();
+            info.Candidates.Add(new OcrCandidate { Variant = MethodDigits + " " + r.Log, Text = info.Text, Stage = r.Stage, Digits = info.Digits });
             return info;
         }
 
@@ -155,14 +138,6 @@ namespace BuildAlimi
             }
         }
 
-        static OcrResultInfo FromShape(MapShapeResult sh, List<OcrCandidate> ocr)
-        {
-            var info = new OcrResultInfo { Text = sh.Prefix + sh.Digits, Stage = sh.Stage, Digits = sh.Digits, Method = "모양" };
-            info.Candidates.Add(new OcrCandidate { Variant = "모양 비교 (차이 " + sh.Score.ToString("0.0") + ")", Text = info.Text, Stage = sh.Stage, Digits = sh.Digits });
-            if (ocr != null) info.Candidates.AddRange(ocr);
-            return info;
-        }
-
         // 확실한 OCR 결과: 진짜 숫자로 2번 이상 같은 굴, 다른 굴 숫자 후보 없음
         public static bool IsSolid(OcrResultInfo info)
         {
@@ -175,18 +150,6 @@ namespace BuildAlimi
                 if (!c.Weak) strong++;
             }
             return strong >= 2;
-        }
-
-        // 진짜 숫자 표가 2개 이상이고 다른 어떤 굴보다 많음
-        static bool StrongLead(OcrResultInfo info)
-        {
-            var votes = new Dictionary<int, int>();
-            foreach (OcrCandidate c in info.Candidates)
-                if (c.Stage >= 0 && !c.Weak) { int v; votes.TryGetValue(c.Stage, out v); votes[c.Stage] = v + 1; }
-            int mine; votes.TryGetValue(info.Stage, out mine);
-            if (mine < 2) return false;
-            foreach (var kv in votes) if (kv.Key != info.Stage && kv.Value >= mine) return false;
-            return true;
         }
 
         // 굴 번호 앞부분 (표시·학습용 이름). 예: "흉노족5-2" → "흉노족5-",  "흉노족10" → "흉노족"

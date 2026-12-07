@@ -526,6 +526,71 @@ namespace BuildAlimi
             return new string(chars, bs, bl).TrimStart('0').PadLeft(1, '0');
         }
 
+        // ── 좌표 읽기 (프로필 창 맨 아래 십자 아이콘 줄, 예: 0028 0016) ──
+        // Read()로 경험치 아이콘을 찾은 같은 그림에서 호출. 좌표 줄은 경험치 줄 두 칸 아래
+        // 숫자 8개를 모두 확실하게 읽어야 인정. 못 읽으면 (-1,-1)
+        public static Point ReadCoords(Bitmap src, StringBuilder log)
+        {
+            Point fail = new Point(-1, -1);
+            if (src == null || lastIcon.IsEmpty || lastIconSrc != src.Size) { if (log != null) log.Append("아이콘 없음"); return fail; }
+            Rectangle ic = lastIcon;
+            int x0 = Math.Min(src.Width - 1, ic.Right);
+            int y0 = Math.Min(src.Height - 1, ic.Bottom + (int)(ic.Height * 0.8));
+            int y1 = Math.Min(src.Height, ic.Bottom + (int)(ic.Height * 2.3));
+            if (y1 - y0 < 6 || src.Width - x0 < ic.Width) { if (log != null) log.Append("좌표 줄이 영역 밖"); return fail; }
+            List<Glyph> gs;
+            using (Bitmap line = src.Clone(new Rectangle(x0, y0, src.Width - x0, y1 - y0), PixelFormat.Format32bppArgb))
+                gs = Segment(BrightMask(line));
+            // 창 테두리 같은 조각 제거: 숫자 높이·윗선과 다른 조각
+            if (gs.Count > 8)
+            {
+                var hs = new List<int>(); foreach (Glyph g in gs) hs.Add(g.H);
+                hs.Sort(); int mh = hs[hs.Count / 2];
+                var ys = new List<int>(); foreach (Glyph g in gs) if (g.H == mh) ys.Add(g.Y);
+                ys.Sort(); int my = ys[ys.Count / 2];
+                gs.RemoveAll(delegate(Glyph g) { return Math.Abs(g.H - mh) > Math.Max(1, mh / 8) || Math.Abs(g.Y - my) > Math.Max(1, mh / 8); });
+            }
+            if (gs.Count != 8)
+            {
+                if (log != null) { log.Append("글자 " + gs.Count + "개:"); foreach (Glyph g in gs) log.Append(" " + g.X + "," + g.Y + "," + g.W + "x" + g.H); }
+                return fail;
+            }
+            // 4자리 두 묶음: 가운데 틈이 가장 넓어야 함
+            int mid = gs[4].X - (gs[3].X + gs[3].W);
+            for (int i = 0; i + 1 < gs.Count; i++)
+                if (i != 3 && gs[i + 1].X - (gs[i].X + gs[i].W) >= mid) { if (log != null) log.Append("묶음 구분 안 됨"); return fail; }
+            var sb = new StringBuilder();
+            foreach (Glyph g in gs)
+            {
+                float d, mg;
+                char c = Classify(g, out d, out mg);
+                bool good = (d <= MaxDist && mg >= MinMargin) || (d <= 14f && mg >= 4f);
+                if (!good) { if (log != null) log.Append(sb + "(" + c + "?" + d.ToString("0.0") + "/" + mg.ToString("0.0") + ")"); return fail; }
+                sb.Append(c);
+            }
+            string s = sb.ToString();
+            if (log != null) log.Append(s.Substring(0, 4) + " " + s.Substring(4));
+            return new Point(int.Parse(s.Substring(0, 4)), int.Parse(s.Substring(4)));
+        }
+
+        // 밝은 글씨(흰·노랑)만 켬
+        static bool[,] BrightMask(Bitmap src)
+        {
+            int w = src.Width, h = src.Height;
+            var m = new bool[w, h];
+            BitmapData bd = src.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+            byte[] px = new byte[bd.Stride * h];
+            Marshal.Copy(bd.Scan0, px, 0, px.Length);
+            src.UnlockBits(bd);
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                {
+                    int i = y * bd.Stride + x * 4;
+                    m[x, y] = Math.Max(px[i + 2], px[i + 1]) > 170 && px[i + 1] > 140;
+                }
+            return m;
+        }
+
         static int Otsu(int[] hist, int total)
         {
             double sum = 0;

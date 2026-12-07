@@ -249,6 +249,11 @@ namespace BuildAlimi
         readonly ContextMenuStrip picMenu = new ContextMenuStrip();
         bool picShow = true;
         string picPath;
+        // 내 위치 점 (프로필 창 좌표를 읽어 굴 그림 위에 표시)
+        bool picDot = true;
+        Point lastCoord = new Point(-1, -1);
+        string lastCoordPic;
+        int coordFails;
 
         Rectangle region = Rectangle.Empty;
         volatile bool running = true;
@@ -520,6 +525,30 @@ namespace BuildAlimi
         // 숫자만 적은 빌드면 5-2굴 그림이 없을 때 2.png 도 씀 (앞번호까지 적은 빌드는 정확한 이름만)
         bool PicPlainToo { get { return curBuild == null || !curBuild.Floored; } }
 
+        // 좌표를 읽을 때마다 (화면 스레드). 못 읽으면 c = (-1,-1)
+        void UpdateDot(Point c)
+        {
+            if (c.X < 0) { if (++coordFails >= 3 && pic.Dot.HasValue) { pic.Dot = null; pic.Redraw(); } return; }
+            coordFails = 0;
+            // 걸어서 이어진 좌표만 맵 크기 학습에 씀 (순간이동·굴 바뀐 직후는 그림이 아직 이전 굴일 수 있음)
+            bool learn = lastCoord.X >= 0 && lastCoordPic == picPath
+                && Math.Abs(c.X - lastCoord.X) <= 3 && Math.Abs(c.Y - lastCoord.Y) <= 3;
+            lastCoord = c; lastCoordPic = picPath;
+            PointF? p = null; float tile = 0;
+            if (picDot && pic.Visible && picPath != null)
+            {
+                PicGrid g = PicGrid.For(picPath, StagePics.Load(picPath));
+                if (g != null)
+                {
+                    p = g.ToPixel(c.X, c.Y, learn);
+                    if (g.Cur != null) tile = g.Cur.Tx;
+                }
+            }
+            if (p == pic.Dot) return;
+            pic.Dot = p; pic.DotTile = tile;
+            pic.Redraw();
+        }
+
         void PlacePic()
         {
             if (pic.Visible && pic.HasPic) pic.Place(StagePics.RealBounds(overlay));
@@ -543,6 +572,9 @@ namespace BuildAlimi
             var show = new ToolStripMenuItem("굴 그림 보이기") { Checked = picShow, ForeColor = picShow ? Theme.Gold : Theme.Text, Padding = pd };
             show.Click += delegate { picShow = !picShow; UpdatePic(); SaveSettings(); };
             picMenu.Items.Add(show);
+            var dot = new ToolStripMenuItem("내 위치 표시 (프로필 창 좌표)") { Checked = picDot, ForeColor = picDot ? Theme.Gold : Theme.Text, Padding = pd };
+            dot.Click += delegate { picDot = !picDot; if (!picDot) { pic.Dot = null; pic.Redraw(); } SaveSettings(); };
+            picMenu.Items.Add(dot);
             picMenu.Items.Add(new ToolStripSeparator());
 
             var side = new ToolStripMenuItem("위치") { ForeColor = Theme.Text, Padding = pd };
@@ -593,6 +625,19 @@ namespace BuildAlimi
                 info = p != null ? lb + "굴 그림: " + Path.GetFileName(p) : lb + "굴 그림 없음 → " + lb + ".png 로 넣기";
             }
             picMenu.Items.Add(new ToolStripMenuItem(info) { Enabled = false, Padding = pd });
+            if (picDot)
+            {
+                string di;
+                if (expRegion.IsEmpty) di = "내 위치: 경험치 위치를 프로필 창 전체로 잡아야 좌표를 읽어요";
+                else if (lastCoord.X < 0) di = "내 위치: 좌표를 아직 못 읽음";
+                else
+                {
+                    di = "내 위치: 좌표 " + lastCoord.X + ", " + lastCoord.Y;
+                    PicGrid gr = picPath != null ? PicGrid.For(picPath, StagePics.Load(picPath)) : null;
+                    if (gr != null) di += "  ·  " + gr.Status;
+                }
+                picMenu.Items.Add(new ToolStripMenuItem(di) { Enabled = false, Padding = pd });
+            }
             picMenu.MinimumSize = new Size(picBtn.Width, 0);
             picMenu.Show(picBtn, new Point(0, picBtn.Height + Theme.S(4)));
         }
@@ -780,13 +825,8 @@ namespace BuildAlimi
             Theme.DrawText(g, info, Theme.F(8.5f, overlap ? FontStyle.Bold : FontStyle.Regular), overlap ? Theme.Bad : Theme.Dim,
                 Sc(226, 314, 180, 18), StringAlignment.Near, StringAlignment.Center);
 
-            if (!ocrReady && ocrError != null)
-            {
-                Theme.DrawText(g, "OCR 사용 불가: " + ocrError, Theme.F(8.5f, FontStyle.Regular), Theme.Bad, Sc(36, 404, 368, 26), StringAlignment.Near, StringAlignment.Center);
-                return;
-            }
-            bool byShape = ocrMethod == "모양";
-            Theme.DrawText(g, byShape ? "모양 비교" : "읽은 글자", Theme.F(8f, byShape ? FontStyle.Bold : FontStyle.Regular), byShape ? Theme.Good : Theme.Dim, Sc(36, 402, 70, 26), StringAlignment.Near, StringAlignment.Center);
+            bool byShape = ocrMethod == MapOcr.MethodDigits;
+            Theme.DrawText(g, byShape ? "숫자 그림" : "읽은 글자",Theme.F(8f, byShape ? FontStyle.Bold : FontStyle.Regular), byShape ? Theme.Good : Theme.Dim, Sc(36, 402, 70, 26), StringAlignment.Near, StringAlignment.Center);
             Theme.DrawText(g, string.IsNullOrEmpty(ocrText) ? "—" : ocrText, Theme.F(9.5f, FontStyle.Bold), Theme.Text, Sc(100, 402, 200, 26), StringAlignment.Near, StringAlignment.Center);
             bool ok = IsValid(lastRead);
             RectangleF res = Sc(304, 402, 100, 26);
@@ -1061,8 +1101,10 @@ namespace BuildAlimi
                         Bitmap bmp = new Bitmap(r.Width, r.Height, PixelFormat.Format32bppArgb);
                         using (Graphics g = Graphics.FromImage(bmp)) g.CopyFromScreen(r.Location, Point.Empty, r.Size);
                         ExpReadInfo info = ExpOcr.Read(bmp);
+                        Point coord = new Point(-1, -1);
+                        try { coord = ExpOcr.ReadCoords(bmp, null); } catch { }
                         if (!running) { bmp.Dispose(); break; }
-                        BeginInvoke(new Action(delegate { OnExpRead(bmp, info); }));
+                        BeginInvoke(new Action(delegate { OnExpRead(bmp, info); UpdateDot(coord); }));
                     }
                     catch { }
                 }
@@ -1153,6 +1195,7 @@ namespace BuildAlimi
             EnsureOnScreen(expOv);
             tExpShow.Checked = cfg.Get("ShowExp", "1") == "1";
             picShow = cfg.Get("PicShow", "1") == "1";
+            picDot = cfg.Get("PicDot", "1") == "1";
             pic.Side = Math.Max(0, Math.Min(2, cfg.GetInt("PicSide", 0)));
             pic.SizeIndex = Math.Max(0, Math.Min(StagePicForm.Sizes.Length - 1, cfg.GetInt("PicSize", 1)));
             pic.Alpha = Math.Max(20, Math.Min(100, cfg.GetInt("PicAlpha", 100)));
@@ -1197,6 +1240,7 @@ namespace BuildAlimi
             cfg.Set("ExpX", expOv.Left); cfg.Set("ExpY", expOv.Top); cfg.Set("ExpW", expOv.Width);
             cfg.Set("ShowExp", tExpShow.Checked ? "1" : "0");
             cfg.Set("PicShow", picShow ? "1" : "0");
+            cfg.Set("PicDot", picDot ? "1" : "0");
             cfg.Set("PicSide", pic.Side); cfg.Set("PicSize", pic.SizeIndex); cfg.Set("PicAlpha", pic.Alpha);
             if (WindowState == FormWindowState.Normal) { cfg.Set("MainX", Left); cfg.Set("MainY", Top); }
             cfg.Save();
@@ -1260,10 +1304,30 @@ namespace BuildAlimi
                 }
                 File.WriteAllText(Path.Combine(SnapDir, "pic_info.txt"), "visible=" + pic.Visible + " path=" + picPath + " ov=" + overlay.Bounds + " pic=" + pic.Bounds, Encoding.UTF8);
                 pic.Side = 0;
+                // 내 위치 점: exe 옆 굴그림\흉노족\16굴.jpg 가 있으면 그 위에 좌표 몇 개 찍어 봄
+                string real = Path.Combine(StagePics.Root, "흉노족", "16굴.jpg");
+                if (File.Exists(real))
+                {
+                    picPath = real; pic.SetPic(StagePics.Load(real)); PlacePic();
+                    Point[] pts = { new Point(20, 20), new Point(28, 16), new Point(3, 37), new Point(37, 2) };
+                    string[] dn = { "pic_dot_20_20.png", "pic_dot_28_16.png", "pic_dot_3_37.png", "pic_dot_37_2.png" };
+                    for (int k = 0; k < pts.Length; k++)
+                    {
+                        lastCoord = new Point(-1, -1);
+                        UpdateDot(pts[k]);
+                        for (int i = 0; i < 6; i++) { Application.DoEvents(); Thread.Sleep(40); }
+                        Rectangle u = StagePics.RealBounds(pic);
+                        using (Bitmap b = new Bitmap(u.Width, u.Height))
+                        {
+                            using (Graphics g = Graphics.FromImage(b)) g.CopyFromScreen(u.Location, Point.Empty, u.Size);
+                            b.Save(Path.Combine(SnapDir, dn[k]));
+                        }
+                    }
+                }
                 ShowPicMenu();
-                ((ToolStripMenuItem)picMenu.Items[2]).ShowDropDown();
+                ((ToolStripMenuItem)picMenu.Items[3]).ShowDropDown();
                 for (int i = 0; i < 10; i++) { Application.DoEvents(); Thread.Sleep(40); }
-                Rectangle mr = Rectangle.Union(picMenu.Bounds, ((ToolStripMenuItem)picMenu.Items[2]).DropDown.Bounds);
+                Rectangle mr = Rectangle.Union(picMenu.Bounds, ((ToolStripMenuItem)picMenu.Items[3]).DropDown.Bounds);
                 using (Bitmap b = new Bitmap(mr.Width, mr.Height))
                 {
                     using (Graphics g = Graphics.FromImage(b)) g.CopyFromScreen(mr.Location, Point.Empty, mr.Size);
@@ -1354,7 +1418,7 @@ namespace BuildAlimi
                     UpdateInfo u = Updater.Check(out err);
                     if (u != null && running) BeginInvoke(new Action(delegate { OfferUpdate(u); }));
                 }) { IsBackground = true }.Start();
-            if (!ocrReady) { Invalidate(); return; }
+            // 맵 이름은 숫자 그림 대조로 읽어서 OCR이 없어도 동작 (OCR은 경험치 예비용으로만 씀)
             worker = new Thread(WorkerLoop) { IsBackground = true };
             worker.Start();
         }
@@ -1415,7 +1479,8 @@ namespace BuildAlimi
             int stage = StageCode.Make(floor, res.Stage);
             // 다음 굴 보정: 직전 굴을 기준으로 잘못 읽은 숫자를 바로잡음 (예: 10 다음 "121" → 11). 앞번호가 같을 때만
             lastCorrectedFrom = null;
-            if (curBuild != null && curBuild.Has(shownStage) && res.Stage >= 0 && StageCode.Floor(shownStage) == floor)
+            // 숫자 그림으로 읽은 값은 정확하므로 보정하지 않음 (진짜로 다른 굴에 간 것을 '다음 굴'로 바꾸면 안 됨)
+            if (res.Method != MapOcr.MethodDigits && curBuild != null && curBuild.Has(shownStage) && res.Stage >= 0 && StageCode.Floor(shownStage) == floor)
             {
                 int nx = curBuild.NextStage(shownStage);
                 int nextX = nx >= 0 && StageCode.Floor(nx) == floor ? StageCode.X(nx) : -1;

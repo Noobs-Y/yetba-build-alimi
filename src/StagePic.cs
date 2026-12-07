@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -89,6 +89,215 @@ namespace BuildAlimi
         }
     }
 
+    // 굴 그림 속 맵의 칸 배치 (게임 좌표 → 그림 픽셀)
+    // 그림은 맵 전체를 진한 초록 바탕 위에 찍은 것. 바탕이 아닌 범위 = 맵, 왼쪽 위 = 좌표 (0,0)
+    // 한 칸 크기는 그림마다 다름(확대 배율이 제각각) → 바닥 무늬가 되풀이되는 간격으로 후보를 찾음
+    // 그림만으로는 한 칸인지 두 칸 묶음인지 헷갈릴 수 있어서, 실제로 읽은 좌표가 맵 크기를 넘으면
+    // 더 촘촘한 후보로 바꾸고 그 최대 좌표를 exe 옆 굴그림칸.txt 에 기억함
+    class PicGrid
+    {
+        public class Cand { public int Nx, Ny; public float Tx, Ty, Score; }
+
+        public Rectangle Map;                       // 그림에서 맵 범위
+        public List<Cand> Cands = new List<Cand>(); // 점수 높은 순
+        public Cand Cur;                            // 지금 쓰는 후보 (없으면 점 안 찍음)
+        string key;
+        int maxX = -1, maxY = -1;                   // 이 맵에서 읽은 가장 큰 좌표
+        Point pending = new Point(-1, -1);          // 맵 크기를 넘는 좌표는 두 번 연속 읽혀야 인정
+
+        public string Status
+        {
+            get
+            {
+                if (Cands.Count == 0) return "칸 크기를 못 찾음";
+                if (Cur == null) return "칸 크기 후보가 좌표와 안 맞음";
+                return "맵 " + Cur.Nx + "×" + Cur.Ny + "칸";
+            }
+        }
+
+        // 칸 가운데 (그림 픽셀). 모르면 null
+        // learn = 걸어서 이어진 좌표(순간이동 직후가 아님)라 맵 크기 학습에 써도 됨
+        public PointF? ToPixel(int x, int y, bool learn)
+        {
+            if (x < 0 || y < 0 || x > 999 || y > 999) return null;
+            if (learn && (x > maxX || y > maxY))
+            {
+                bool outside = Cur == null || x >= Cur.Nx || y >= Cur.Ny;
+                if (outside && pending != new Point(x, y)) { pending = new Point(x, y); return null; }
+                pending = new Point(-1, -1);
+                maxX = Math.Max(maxX, x); maxY = Math.Max(maxY, y);
+                if (outside) { Choose(); SaveSeen(key, maxX, maxY); }
+            }
+            if (Cur == null || x >= Cur.Nx || y >= Cur.Ny) return null;
+            return new PointF(Map.X + (x + 0.5f) * Cur.Tx, Map.Y + (y + 0.5f) * Cur.Ty);
+        }
+
+        void Choose()
+        {
+            Cur = null;
+            foreach (Cand c in Cands) if (c.Nx > maxX && c.Ny > maxY) { Cur = c; break; }
+        }
+
+        static readonly Dictionary<string, PicGrid> cache = new Dictionary<string, PicGrid>();
+
+        public static PicGrid For(string path, Bitmap pic)
+        {
+            if (path == null || pic == null) return null;
+            string k = SeenKey(path);
+            PicGrid g;
+            if (cache.TryGetValue(k + "|" + pic.Width + "x" + pic.Height, out g)) return g;
+            try { g = Analyze(pic); } catch { g = new PicGrid(); }
+            g.key = k;
+            Point s;
+            if (Seen().TryGetValue(k, out s)) { g.maxX = s.X; g.maxY = s.Y; }
+            g.Choose();
+            cache[k + "|" + pic.Width + "x" + pic.Height] = g;
+            return g;
+        }
+
+        // ── 기억한 최대 좌표 (굴그림칸.txt: "흉노족\16굴.jpg|31|37") ──
+        public static string SeenPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "굴그림칸.txt");
+        static Dictionary<string, Point> seen;
+
+        static string SeenKey(string path)
+        {
+            string root = StagePics.Root.TrimEnd('\\') + "\\";
+            return path.StartsWith(root, StringComparison.OrdinalIgnoreCase) ? path.Substring(root.Length) : Path.GetFileName(path);
+        }
+
+        static Dictionary<string, Point> Seen()
+        {
+            if (seen != null) return seen;
+            seen = new Dictionary<string, Point>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                if (File.Exists(SeenPath))
+                    foreach (string line in File.ReadAllLines(SeenPath, System.Text.Encoding.UTF8))
+                    {
+                        string[] p = line.Split('|');
+                        int x, y;
+                        if (p.Length == 3 && int.TryParse(p[1], out x) && int.TryParse(p[2], out y)) seen[p[0]] = new Point(x, y);
+                    }
+            }
+            catch { }
+            return seen;
+        }
+
+        static void SaveSeen(string k, int x, int y)
+        {
+            if (k == null) return;
+            Seen()[k] = new Point(x, y);
+            try
+            {
+                var sb = new System.Text.StringBuilder();
+                foreach (var kv in seen) sb.AppendLine(kv.Key + "|" + kv.Value.X + "|" + kv.Value.Y);
+                File.WriteAllText(SeenPath, sb.ToString(), new System.Text.UTF8Encoding(true));
+            }
+            catch { }
+        }
+
+        public static void ResetForTest() { cache.Clear(); seen = null; }
+
+        public const float MinScore = 0.02f;
+        public static System.Text.StringBuilder Debug;
+
+        public static PicGrid Analyze(Bitmap pic)
+        {
+            var res = new PicGrid();
+            int w = pic.Width, h = pic.Height;
+            byte[] px; int stride;
+            using (Bitmap b = new Bitmap(w, h, PixelFormat.Format32bppArgb))
+            {
+                using (Graphics gr = Graphics.FromImage(b)) gr.DrawImage(pic, 0, 0, w, h);
+                BitmapData bd = b.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+                stride = bd.Stride; px = new byte[stride * h];
+                System.Runtime.InteropServices.Marshal.Copy(bd.Scan0, px, 0, px.Length);
+                b.UnlockBits(bd);
+            }
+            // 1) 바탕색 = 네 모서리 중 가장 흔한 색 (근처 색 포함)
+            int[][] corners = { Px(px, stride, 1, 1), Px(px, stride, w - 2, 1), Px(px, stride, 1, h - 2), Px(px, stride, w - 2, h - 2) };
+            int[] bg = corners[0]; int bestCnt = -1;
+            foreach (int[] c in corners)
+            {
+                int n = 0; foreach (int[] o in corners) if (Near(c, o)) n++;
+                if (n > bestCnt) { bestCnt = n; bg = c; }
+            }
+            if (bestCnt < 2) return res;
+            // 2) 바탕이 아닌 픽셀이 절반 넘는 줄·칸 = 맵
+            var colOn = new int[w]; var rowOn = new int[h];
+            var gray = new float[w, h];
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                {
+                    int i = y * stride + x * 4;
+                    gray[x, y] = (px[i] + px[i + 1] + px[i + 2]) / 3f;
+                    if (Math.Abs(px[i + 2] - bg[0]) + Math.Abs(px[i + 1] - bg[1]) + Math.Abs(px[i] - bg[2]) > 30) { colOn[x]++; rowOn[y]++; }
+                }
+            int L = -1, R = -1, T = -1, B = -1;
+            for (int x = 0; x < w; x++) if (colOn[x] > h / 2) { if (L < 0) L = x; R = x + 1; }
+            for (int y = 0; y < h; y++) if (rowOn[y] > w / 2) { if (T < 0) T = y; B = y + 1; }
+            if (L < 0 || T < 0 || R - L < 40 || B - T < 40) return res;
+            res.Map = Rectangle.FromLTRB(L, T, R, B);
+            int W = R - L, H = B - T;
+            // 3) 가로·세로로 d 만큼 밀었을 때 평균 차이 (맵 안쪽만)
+            int maxD = Math.Min(130, Math.Min(W, H) / 2);
+            var dx = new double[maxD + 2]; var dy = new double[maxD + 2];
+            for (int d = 1; d <= maxD + 1; d++)
+            {
+                double s = 0; long n = 0;
+                for (int y = T + 2; y < B - 2; y += 3) for (int x = L + 2; x + d < R - 2; x++) { s += Math.Abs(gray[x, y] - gray[x + d, y]); n++; }
+                dx[d] = n > 0 ? s / n : 0;
+                s = 0; n = 0;
+                for (int y = T + 2; y + d < B - 2; y++) for (int x = L + 2; x < R - 2; x += 3) { s += Math.Abs(gray[x, y] - gray[x, y + d]); n++; }
+                dy[d] = n > 0 ? s / n : 0;
+            }
+            // 4) 가로 칸 수 N 후보마다: 세로도 정수 칸으로 떨어지고(정사각형 칸), 칸 크기의 1·2·3배에서 차이가 움푹 꺼질수록 좋음
+            for (int nx = 5; nx <= W / 5; nx++)
+            {
+                float tx = W / (float)nx;
+                if (tx * 3 + 4 > maxD) continue;
+                int ny = (int)Math.Round(H / tx);
+                if (ny < 3 || Math.Abs(H / tx - ny) > 0.2f) continue;
+                float ty = H / (float)ny;
+                float sc = 0;
+                for (int k = 1; k <= 3; k++) sc += DipAt(dx, k * tx) + DipAt(dy, k * ty);
+                sc /= 6;
+                if (sc >= MinScore) res.Cands.Add(new Cand { Nx = nx, Ny = ny, Tx = tx, Ty = ty, Score = sc });
+            }
+            res.Cands.Sort(delegate(Cand a, Cand b) { return b.Score.CompareTo(a.Score); });
+            // 바닥 무늬가 두 칸마다 되풀이되면 '두 칸 묶음'이 1등이 됨. 진짜 칸이 그 절반이면
+            // 절반 간격 후보도 거의 같은 점수(0.75~0.9배)가 나오고, 아니면 1/3쯤으로 뚝 떨어짐 → 0.6배 넘으면 촘촘한 쪽
+            for (int guard = 0; guard < 3 && res.Cands.Count > 0; guard++)
+            {
+                Cand top = res.Cands[0], fine = null;
+                foreach (Cand c in res.Cands)
+                    if (c.Nx == top.Nx * 2 && Math.Abs(c.Ny - top.Ny * 2) <= 1 && c.Score >= top.Score * 0.6f) { fine = c; break; }
+                if (fine == null) break;
+                res.Cands.Remove(fine); res.Cands.Insert(0, fine);
+            }
+            if (Debug != null) foreach (Cand c in res.Cands) Debug.Append(" " + c.Nx + "x" + c.Ny + "=" + c.Score.ToString("0.000"));
+            return res;
+        }
+
+        // 간격 v 에서 차이가 양옆(±3)보다 얼마나 작은지 (비율)
+        static float DipAt(double[] a, float v)
+        {
+            double c = Interp(a, v), side = (Interp(a, v - 3) + Interp(a, v + 3)) / 2;
+            return side > 0 ? (float)Math.Max(0, (side - c) / side) : 0;
+        }
+
+        static double Interp(double[] a, float v)
+        {
+            int i = (int)Math.Floor(v); float f = v - i;
+            if (i < 1) return a[1];
+            if (i + 1 >= a.Length) return a[a.Length - 1];
+            return a[i] * (1 - f) + a[i + 1] * f;
+        }
+
+        static int[] Px(byte[] px, int stride, int x, int y) { int i = y * stride + x * 4; return new[] { (int)px[i + 2], (int)px[i + 1], (int)px[i] }; }
+        static bool Near(int[] a, int[] b) { return Math.Abs(a[0] - b[0]) + Math.Abs(a[1] - b[1]) + Math.Abs(a[2] - b[2]) <= 30; }
+    }
+
     // 출력창 옆에 붙는 굴 그림 창 (항상 클릭 통과, 캡처 제외는 출력창 설정을 따름)
     class StagePicForm : Form
     {
@@ -150,7 +359,15 @@ namespace BuildAlimi
 
         public bool HasPic { get { return pic != null; } }
 
-        public void SetPic(Bitmap b) { pic = b; }
+        public void SetPic(Bitmap b) { if (b != pic) Dot = null; pic = b; }
+
+        // 내 위치 점 (그림 픽셀 좌표, 없으면 null) · 한 칸 크기(그림 픽셀)
+        public PointF? Dot;
+        public float DotTile;
+        Rectangle lastAnchor;
+
+        // 점만 바뀌었을 때 같은 자리에서 다시 그림
+        public void Redraw() { if (pic != null && Visible) Place(lastAnchor); }
 
         // 그림 크기 (긴 쪽이 Sizes 기준, 작은 그림은 키우지 않음)
         Size PicSize()
@@ -165,6 +382,7 @@ namespace BuildAlimi
         public void Place(Rectangle anchor)
         {
             if (pic == null) return;
+            lastAnchor = anchor;
             Size ps = PicSize();
             int pad = Theme.S(5), gap = Theme.S(6);
             int labelH = string.IsNullOrEmpty(Label) ? 0 : Theme.S(20);
@@ -206,6 +424,19 @@ namespace BuildAlimi
                             ia.SetColorMatrix(cm);
                             ia.SetWrapMode(WrapMode.TileFlipXY); // 가장자리 번짐 방지
                             g.DrawImage(pic, dst, 0, 0, pic.Width, pic.Height, GraphicsUnit.Pixel, ia);
+                        }
+                        if (Dot.HasValue)
+                        {
+                            // 빨간 점 + 흰 테두리 (그림이 흐려도 점은 또렷하게)
+                            float k = ps.Width / (float)pic.Width;
+                            float cx = dst.X + Dot.Value.X * k, cy = dst.Y + Dot.Value.Y * k;
+                            float r = Math.Max(Theme.S(4), Math.Min(Theme.S(9), DotTile * k * 0.6f));
+                            using (var ring = new SolidBrush(Color.FromArgb(110, 255, 60, 60)))
+                                g.FillEllipse(ring, cx - r * 1.9f, cy - r * 1.9f, r * 3.8f, r * 3.8f);
+                            using (var fb = new SolidBrush(Color.FromArgb(255, 235, 40, 40)))
+                                g.FillEllipse(fb, cx - r, cy - r, r * 2, r * 2);
+                            using (var pn = new Pen(Color.White, Math.Max(1.5f, r * 0.35f)))
+                                g.DrawEllipse(pn, cx - r, cy - r, r * 2, r * 2);
                         }
                         using (var pn = new Pen(Color.FromArgb(a * 60 / 255, 255, 255, 255), 1f))
                             Theme.StrokeRound(g, panel, rad, pn);
