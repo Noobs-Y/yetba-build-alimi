@@ -7,5 +7,6 @@ dist/
 *.ini
 사냥기록.txt
 맵모양학습.txt
+굴그림칸.txt
 인식실패/
 test/samples/프로필_*

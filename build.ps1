@@ -30,8 +30,12 @@ $out = "release\옛바빌드알리미.exe"
     "/r:$wm\Windows.Foundation.winmd" "/r:$wm\Windows.Media.winmd" "/r:$wm\Windows.Graphics.winmd" `
     "/r:$wm\Windows.Storage.winmd" "/r:$wm\Windows.Globalization.winmd" `
     "/resource:obj\voices.bin,voices.bin" "/resource:obj\buildlist.txt,buildlist.txt" `
-    src\Ocr.cs src\Theme.cs src\BuildData.cs src\Voice.cs src\Overlay.cs src\MapShape.cs src\ExpOcr.cs src\HuntLog.cs src\ExpOverlay.cs src\StatsForm.cs src\StagePic.cs src\Updater.cs src\Version.cs src\App.cs
+    src\Ocr.cs src\Theme.cs src\BuildData.cs src\Voice.cs src\Overlay.cs src\MapDigits.cs src\ExpOcr.cs src\HuntLog.cs src\ExpOverlay.cs src\StatsForm.cs src\StagePic.cs src\Updater.cs src\Version.cs src\App.cs
 if ($LASTEXITCODE -ne 0) { throw "컴파일 실패" }
+# 갓 만든 exe를 백신이 잠깐 잡고 있으면 압축이 실패함 → 풀릴 때까지 최대 15초 기다림
+for ($i = 0; $i -lt 30; $i++) {
+    try { [IO.File]::Open((Resolve-Path $out), 'Open', 'Read', 'None').Close(); break } catch { Start-Sleep -Milliseconds 500 }
+}
 
 $zip = "release\옛바빌드알리미.zip"
 if (Test-Path $zip) { Remove-Item $zip }
