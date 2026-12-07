@@ -163,6 +163,10 @@ namespace BuildAlimi
                     string dst = Path.GetFullPath(Path.Combine(root, name));
                     if (!dst.StartsWith(full, StringComparison.OrdinalIgnoreCase)) continue; // 폴더 밖으로 못 나가게
                     if (File.Exists(dst)) continue;
+                    // 같은 굴 그림이 다른 확장자로 이미 있으면(내 1굴.png ↔ 받은 1굴.jpg) 두 벌 만들지 않음
+                    bool same = false;
+                    foreach (string x in StagePics.Exts) if (File.Exists(Path.ChangeExtension(dst, x))) { same = true; break; }
+                    if (same) continue;
                     Directory.CreateDirectory(Path.GetDirectoryName(dst));
                     using (Stream s = e.Open())
                     using (FileStream f = File.Create(dst)) s.CopyTo(f);

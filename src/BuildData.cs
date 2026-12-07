@@ -167,6 +167,75 @@ namespace BuildAlimi
             try { if (!File.Exists(FilePath)) File.WriteAllText(FilePath, Default, new UTF8Encoding(true)); } catch { }
         }
 
+        // 업데이트 직후: 새 기본 빌드 중 내 빌드목록.txt에 없는 것만 끝에 덧붙임 (있는 건 안 건드림)
+        // 덧붙인 이름은 맨 끝 "# 업데이트로 추가된 빌드:" 줄에 남겨서, 지운 빌드가 다음 업데이트 때 다시 생기지 않게 함
+        public const string AddedMark = "# 업데이트로 추가된 빌드:";
+
+        static string Key(string header)
+        {
+            return header.Trim().TrimStart('[').TrimEnd(']').Replace(" ", "").Replace("\t", "");
+        }
+
+        public static List<string> AddMissingDefaults() { return AddMissingDefaults(FilePath, Default); }
+
+        public static List<string> AddMissingDefaults(string path, string defaults)
+        {
+            var added = new List<string>();
+            try
+            {
+                if (!File.Exists(path)) return added; // 처음 실행이면 기본값 통째로 만들어짐
+                byte[] raw = File.ReadAllBytes(path);
+                string text = new UTF8Encoding(false, false).GetString(raw);
+                if (text.IndexOf('�') >= 0) text = Encoding.GetEncoding(949).GetString(raw);
+                if (text.Length > 0 && text[0] == '﻿') text = text.Substring(1);
+
+                var have = new HashSet<string>();
+                foreach (string l0 in text.Replace("\r", "").Split('\n'))
+                {
+                    string l = l0.Trim();
+                    if (l.StartsWith("[") && l.EndsWith("]")) have.Add(Key(l));
+                    else if (l.StartsWith(AddedMark))
+                    {
+                        string rest = l.Substring(AddedMark.Length);
+                        int paren = rest.IndexOf('(');
+                        if (paren >= 0) rest = rest.Substring(0, paren); // "(지워도 다시 안 생겨요)" 빼기
+                        foreach (string n in rest.Split(',')) if (n.Trim().Length > 0) have.Add(Key(n));
+                    }
+                }
+
+                // 기본 빌드목록을 [ ] 단위로 자름
+                var sb = new StringBuilder();
+                var names = new List<string>();
+                StringBuilder cur = null; string curKey = null, curName = null;
+                Action flush = delegate
+                {
+                    if (cur != null && !have.Contains(curKey))
+                    {
+                        sb.Append("\r\n").Append(cur.ToString().TrimEnd()).Append("\r\n");
+                        names.Add(curName); added.Add(curName);
+                    }
+                };
+                foreach (string l0 in defaults.Replace("\r", "").Split('\n'))
+                {
+                    string l = l0.Trim();
+                    if (l.StartsWith("[") && l.EndsWith("]"))
+                    {
+                        flush();
+                        cur = new StringBuilder(); curKey = Key(l); curName = l.Trim('[', ']').Trim();
+                    }
+                    if (cur != null) cur.Append(l0).Append("\r\n");
+                }
+                flush();
+                if (added.Count == 0) return added;
+
+                sb.Append("\r\n").Append(AddedMark).Append(" ").Append(string.Join(", ", names.ToArray())).Append("  (지워도 다시 안 생겨요)\r\n");
+                string outText = text.TrimEnd() + "\r\n" + sb.ToString();
+                File.WriteAllText(path, outText, new UTF8Encoding(true));
+            }
+            catch { added.Clear(); }
+            return added;
+        }
+
         public static DateTime Stamp()
         {
             try { return File.Exists(FilePath) ? File.GetLastWriteTimeUtc(FilePath) : DateTime.MinValue; } catch { return DateTime.MinValue; }

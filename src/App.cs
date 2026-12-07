@@ -1409,7 +1409,13 @@ namespace BuildAlimi
             }
             new Thread(ExpLoop) { IsBackground = true }.Start(); // 경험치는 모양 비교라 OCR 없이도 동작
             if (JustUpdated)
-                BeginInvoke(new Action(delegate { MessageBox.Show(this, "v" + Updater.CurrentText + " 으로 업데이트했어요.", AppTitle); }));
+                BeginInvoke(new Action(delegate
+                {
+                    string msg = "v" + Updater.CurrentText + " 으로 업데이트했어요.";
+                    if (AddedBuilds != null && AddedBuilds.Count > 0)
+                        msg += "\r\n\r\n새 빌드를 빌드목록에 추가했어요:\r\n  " + string.Join("\r\n  ", AddedBuilds.ToArray());
+                    MessageBox.Show(this, msg, AppTitle);
+                }));
             else
                 new Thread(delegate()
                 {
@@ -1424,6 +1430,7 @@ namespace BuildAlimi
         }
 
         public static bool JustUpdated;
+        public static List<string> AddedBuilds;
 
         // 새 버전 안내 → 예 누르면 받아서 바꾸고 다시 켬
         void OfferUpdate(UpdateInfo u)
@@ -1581,6 +1588,7 @@ namespace BuildAlimi
                 }
                 if (!created) { MessageBox.Show("이미 실행 중입니다.", MainForm.AppTitle); return; }
                 MainForm.JustUpdated = updated;
+                if (updated) MainForm.AddedBuilds = BuildData.AddMissingDefaults(); // 화면 만들기(빌드목록 읽기) 전에
                 Updater.Cleanup();
                 if (args.Length == 2 && args[0] == "--snap") MainForm.SnapDir = args[1];
                 if (args.Length == 2 && args[0] == "--say") // 음성 재생 테스트
