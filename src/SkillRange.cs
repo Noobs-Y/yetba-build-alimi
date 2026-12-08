@@ -13,6 +13,7 @@ namespace BuildAlimi
         public string Name;
         public Color Color;
         public int[][] Cells;
+        public int[][] Main = new int[0][]; // 그중 메인 줄 (굵은 테두리로 강조)
     }
 
     static class SkillRange
@@ -24,7 +25,7 @@ namespace BuildAlimi
             new SkillDef { Name = "쇄초각", Color = Color.FromArgb(255, 220, 60),   // 전사: 앞 4칸째
                 Cells = new[] { new[]{4,0} } },
             new SkillDef { Name = "파천각", Color = Color.FromArgb(90, 200, 255),   // 도적: 앞 1~4칸, 세로 3줄
-                Cells = Rect(1, 4, -1, 1) },
+                Cells = Rect(1, 4, -1, 1), Main = Rect(1, 4, 0, 0) }, // 메인 = 내 줄 앞 1~4칸
         };
 
         static int[][] Rect(int x0, int x1, int y0, int y1)
@@ -44,6 +45,19 @@ namespace BuildAlimi
                 int f = c[0], side = c[1];
                 foreach (Point p in new[] { new Point(f, side), new Point(-f, side), new Point(side, f), new Point(side, -f) })
                     if ((p.X != 0 || p.Y != 0) && seen.Add(p)) res.Add(p);
+            }
+            return res;
+        }
+
+        // 메인 줄 칸 (네 방향으로 돌린 것)
+        public static HashSet<Point> MainOffsets(SkillDef s)
+        {
+            var res = new HashSet<Point>();
+            foreach (int[] c in s.Main)
+            {
+                int f = c[0], side = c[1];
+                foreach (Point p in new[] { new Point(f, side), new Point(-f, side), new Point(side, f), new Point(side, -f) })
+                    if (p.X != 0 || p.Y != 0) res.Add(p);
             }
             return res;
         }
@@ -82,19 +96,20 @@ namespace BuildAlimi
             return string.Join(",", l.ToArray());
         }
 
-        // 내 칸 중심(cx, cy)·한 칸 크기 t 로 범위 창이 차지할 화면 영역
-        public static Rectangle WindowFor(double cx, double cy, double t, int radius)
+        // 내 칸 중심(cx, cy)·칸 간격 step(땅 한 칸)·칸 그림 크기 size 로 범위 창이 차지할 화면 영역
+        public static Rectangle WindowFor(double cx, double cy, double step, double size, int radius)
         {
-            double half = (radius + 0.5) * t;
+            double half = radius * step + size / 2;
             int left = (int)Math.Floor(cx - half) - 1, top = (int)Math.Floor(cy - half) - 1;
             int right = (int)Math.Ceiling(cx + half) + 1, bottom = (int)Math.Ceiling(cy + half) + 1;
             return new Rectangle(left, top, right - left, bottom - top);
         }
 
         // 칸 (dx, dy) 의 화면 영역 (창 왼쪽 위 기준이면 origin 에 창 위치를 넣음)
-        public static RectangleF Cell(double cx, double cy, double t, int dx, int dy, Point origin)
+        //   칸 가운데는 step 간격, 칸 그림은 그 가운데에 size 크기
+        public static RectangleF Cell(double cx, double cy, double step, double size, int dx, int dy, Point origin)
         {
-            return new RectangleF((float)(cx - origin.X + (dx - 0.5) * t), (float)(cy - origin.Y + (dy - 0.5) * t), (float)t, (float)t);
+            return new RectangleF((float)(cx - origin.X + dx * step - size / 2), (float)(cy - origin.Y + dy * step - size / 2), (float)size, (float)size);
         }
     }
 
@@ -106,10 +121,55 @@ namespace BuildAlimi
     static class CamModel
     {
         // 1920×1200 전체창 기준 (스샷으로 잰 값: 흉노족1 28·29→787.5·839.5, 흉노족5-3 13·34→735·1106.5, y 11→445.5·36→707.5)
-        public const double V1920X = 735, V1920Y = 445.5, HalfX = 12.6, HalfY = 8.5;
-        public const double Step1920 = 52.3; // 좌표 1칸 = 화면 52.3px (스샷 여러 장에서 잰 값; 칸 그림 크기 설정과 따로)
+        public const double V1920X = 735, V1920Y = 471.6, HalfX = 12.5, HalfY = 8.5;
+        // ↑ 가로 반 폭 12.5: 맵 좌우 끝에서 화면이 멈추는 자리. 12.6이면 끝에서 0.1칸 어긋남 (흉노족4-2·5-2 스샷, 사용자가 12.5로 '딱 맞음' 확인)
+        // ↑ 세로 471.6 = 캐릭 발끝이 칸 세로 가운데 (사용자 확인, 흉노족 스샷). 맵 보이는 칸 세로 가운데(480.4)보다 8.8 위. 예전 445.5는 캐릭 몸 가운데라 칸이 위로 떴음
+        public const double Step1920 = 53.1; // 땅 한 칸 (1920×1200 기준). 2560 최대화 창 도삭산 바닥 체크무늬 60.6px ÷ 1.1408 (예전엔 좌표 이동으로 52.3 잼)
         // 화면보다 작은 맵은 이 자리를 가운데로 놓임 (집안성우성황 10×10: 캐릭 6,6 → 841·551, 흉노족4 20칸 폭: 8 → 682)
-        public const double Small1920X = 763, Small1920Y = 473;
+        public const double Small1920X = 763, Small1920Y = 499.1; // 세로도 위와 같이 +26.1
+
+        // 게임 그림판: 1200 높이 기준 가로 1845.7 (1920×1200 전체창에선 양옆 37px 검정).
+        //   창 크기가 달라지면 게임이 이 그림판을 창에 맞게 늘려 그림 (2560×1440 최대화 창: 안쪽 2560×1369 → 2105.6×1369, ×1.1408)
+        public const double GameW = 1845.7, GameH = 1200, Bar1920 = (1920 - GameW) / 2;
+
+        // 1920×1200 기준 좌표 → 지금 화면 좌표 변환값 (client = 게임 창 안쪽 화면 영역)
+        public static void View(Rectangle client, out double k, out double ox, out double oy)
+        {
+            k = Math.Min(client.Width / GameW, client.Height / GameH);
+            ox = client.X + (client.Width - GameW * k) / 2 - Bar1920 * k; // 1920 기준 x 에 k 곱하고 더함
+            oy = client.Y + (client.Height - GameH * k) / 2;
+        }
+
+        // 게임 창(msw "MapleStory Worlds-옛날바람") 안쪽 화면 영역. 못 찾거나 최소화면 주 모니터 전체
+        static IntPtr gameWnd = IntPtr.Zero;
+        static DateTime gameLook = DateTime.MinValue;
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)] struct RECT { public int L, T, R, B; }
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)] struct PT { public int X, Y; }
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool GetClientRect(IntPtr h, out RECT r);
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr h, ref PT p);
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+
+        public static Rectangle GameClient()
+        {
+            if ((gameWnd == IntPtr.Zero || !IsWindow(gameWnd)) && (DateTime.Now - gameLook).TotalSeconds > 3)
+            {
+                gameLook = DateTime.Now; gameWnd = IntPtr.Zero;
+                try
+                {
+                    foreach (var p in System.Diagnostics.Process.GetProcessesByName("msw"))
+                        if (p.MainWindowHandle != IntPtr.Zero && (p.MainWindowTitle ?? "").Contains("옛날바람")) { gameWnd = p.MainWindowHandle; break; }
+                }
+                catch { }
+            }
+            if (gameWnd != IntPtr.Zero && IsWindow(gameWnd) && !IsIconic(gameWnd))
+            {
+                RECT r; PT o = new PT();
+                if (GetClientRect(gameWnd, out r) && ClientToScreen(gameWnd, ref o) && r.R > 200 && r.B > 200)
+                    return new Rectangle(o.X, o.Y, r.R, r.B);
+            }
+            return Screen.PrimaryScreen.Bounds;
+        }
 
         // 한 방향(가로 또는 세로) 화면 위치. n = 맵 칸 수(모르면 0), half = 화면 반 폭(칸), v = 캐릭이 가운데일 때 자리, small = 작은 맵의 가운데 자리
         public static double Pos(int i, int n, double half, double step, double v, double small)
@@ -122,7 +182,10 @@ namespace BuildAlimi
     }
     class SkillGridForm : OverlayForm
     {
-        public double CenterX, CenterY, Tile = 55;
+        public double CenterX, CenterY;
+        public double Step = CamModel.Step1920; // 칸 간격 = 땅 한 칸 (좌표 1칸 이동 거리)
+        public double Pct = 100;                // 칸 그림 크기 (땅 한 칸의 %)
+        public double Tile { get { return Step * Pct / 100.0; } } // 칸 그림 크기 px
         public HashSet<string> On = new HashSet<string>();
         public HashSet<string> Line = new HashSet<string>(), Fill = new HashSet<string>(); // 스킬마다 선 표시·색 채우기
         public bool ShowMine; // 위치 맞출 때 내 칸 흰 테두리
@@ -150,7 +213,7 @@ namespace BuildAlimi
 
         public void Place()
         {
-            Rectangle r = SkillRange.WindowFor(CenterX, CenterY, Tile, SkillRange.Radius());
+            Rectangle r = SkillRange.WindowFor(CenterX, CenterY, Step, Tile, SkillRange.Radius());
             if (Bounds != r) Bounds = r;
             Render();
         }
@@ -158,7 +221,7 @@ namespace BuildAlimi
         protected override void RenderCore()
         {
             if (!locked) Locked = true;
-            Rectangle r = SkillRange.WindowFor(CenterX, CenterY, Tile, SkillRange.Radius());
+            Rectangle r = SkillRange.WindowFor(CenterX, CenterY, Step, Tile, SkillRange.Radius());
             using (var bmp = new Bitmap(r.Width, r.Height, PixelFormat.Format32bppArgb))
             {
                 using (Graphics g = Graphics.FromImage(bmp))
@@ -171,18 +234,25 @@ namespace BuildAlimi
                         if (!On.Contains(s.Name)) continue;
                         bool fill = Fill.Contains(s.Name), line = Line.Contains(s.Name);
                         float lw = (float)Math.Max(1.5, Tile * 2.5 / 55.0); // 선 굵기 (55px일 때 2.5px)
+                        float lwMain = lw * 2.4f; // 메인 줄 칸은 테두리 굵게 (칸 안쪽으로)
+                        HashSet<Point> main = SkillRange.MainOffsets(s);
                         using (var b = new SolidBrush(Color.FromArgb(70, s.Color)))
+                        using (var bMain = new SolidBrush(Color.FromArgb(115, s.Color)))
                         using (var pen = new Pen(Color.FromArgb(230, s.Color), lw))
+                        using (var penMain = new Pen(Color.FromArgb(245, s.Color), lwMain))
                             foreach (Point p in SkillRange.Offsets(s))
                             {
-                                RectangleF c = SkillRange.Cell(CenterX, CenterY, Tile, p.X, p.Y, r.Location);
-                                if (fill) g.FillRectangle(b, c.X + gap, c.Y + gap, c.Width - gap * 2, c.Height - gap * 2);
-                                if (line) g.DrawRectangle(pen, c.X + gap + lw / 2, c.Y + gap + lw / 2, c.Width - gap * 2 - lw, c.Height - gap * 2 - lw);
+                                RectangleF c = SkillRange.Cell(CenterX, CenterY, Step, Tile, p.X, p.Y, r.Location);
+                                bool m = main.Contains(p);
+                                float w = m ? lwMain : lw;
+                                // 색만 켰을 때 메인 줄은 조금 더 진하게
+                                if (fill) g.FillRectangle(m && !line ? bMain : b, c.X + gap, c.Y + gap, c.Width - gap * 2, c.Height - gap * 2);
+                                if (line) g.DrawRectangle(m ? penMain : pen, c.X + gap + w / 2, c.Y + gap + w / 2, c.Width - gap * 2 - w, c.Height - gap * 2 - w);
                             }
                     }
                     if (ShowMine)
                     {
-                        RectangleF c = SkillRange.Cell(CenterX, CenterY, Tile, 0, 0, r.Location);
+                        RectangleF c = SkillRange.Cell(CenterX, CenterY, Step, Tile, 0, 0, r.Location);
                         using (var p = new Pen(Color.White, 2.5f)) g.DrawRectangle(p, c.X, c.Y, c.Width, c.Height);
                     }
                 }
@@ -193,15 +263,15 @@ namespace BuildAlimi
     }
 
     // 스킬마다 켜고 끄는 작은 창 (게임 위, 고정 상태에서도 클릭 받음)
-    //   고정 해제 때: 제목 줄 끌어서 이동 + 범위 위치(1px)·칸 크기(0.5px) 맞추기 + 내 캐릭 짚기(클릭으로 위치 맞춤)
+    //   고정 해제 때: 제목 줄 끌어서 이동 + 범위 위치(1px)·칸 크기(5%) 맞추기 + 내 캐릭 짚기(클릭으로 위치 맞춤)
     class SkillPanelForm : OverlayForm
     {
         public HashSet<string> On = new HashSet<string>();
         public HashSet<string> Line = new HashSet<string>(), Fill = new HashSet<string>();
-        public double Tile = 55;
+        public double Pct = 100;            // 칸 그림 크기 (땅 한 칸의 %)
         public string Status;               // 제목 옆 작은 안내 (null = 없음)
         public event Action Toggled;
-        public event Action<int, int, double> Adjust; // 오른쪽, 아래, 칸 크기
+        public event Action<int, int, double> Adjust; // 오른쪽, 아래, 칸 크기 % 변화
         public event Action PickChar;                 // 화면에서 내 캐릭 짚기
         bool moveLocked = true;
 
@@ -300,8 +370,8 @@ namespace BuildAlimi
                     btns.Add(new Btn { R = new RectangleF(x, adjRows[0] + (rowH - bs) / 2, bs, bs), Kind = KMove, Dx = d[i][0], Dy = d[i][1], Mark = arrows[i] });
                 }
                 btns.Add(new Btn { R = new RectangleF(bx, adjRows[2] + (rowH - bs) / 2, bs * 4 + bgap * 3, bs), Kind = KShape, Mark = "클릭" });
-                btns.Add(new Btn { R = new RectangleF(bx, adjRows[1] + (rowH - bs) / 2, bs, bs), Kind = KSize, Dt = -0.5, Mark = "-" });
-                btns.Add(new Btn { R = new RectangleF(bx + 3 * (bs + bgap), adjRows[1] + (rowH - bs) / 2, bs, bs), Kind = KSize, Dt = 0.5, Mark = "+" });
+                btns.Add(new Btn { R = new RectangleF(bx, adjRows[1] + (rowH - bs) / 2, bs, bs), Kind = KSize, Dt = -5, Mark = "-" });
+                btns.Add(new Btn { R = new RectangleF(bx + 3 * (bs + bgap), adjRows[1] + (rowH - bs) / 2, bs, bs), Kind = KSize, Dt = 5, Mark = "+" });
             }
             y += pad * 0.6f;
             int H = (int)Math.Ceiling(y);
@@ -376,7 +446,7 @@ namespace BuildAlimi
                         // 칸 크기 숫자 (- 와 + 사이)
                         RectangleF minus = RectangleF.Empty, plus = RectangleF.Empty;
                         foreach (Btn btn in btns) if (btn.Kind == KSize) { if (btn.Dt < 0) minus = btn.R; else plus = btn.R; }
-                        string ts = Tile.ToString("0.0");
+                        string ts = Pct.ToString("0") + "%";
                         float tw = g.MeasureString(ts, fSmall, 100, sf).Width;
                         Label(g, ts, fSmall, smallPx, new RectangleF((minus.Right + plus.X - tw) / 2, adjRows[1] + (rowH - smallPx * 1.15f) / 2, tw + 4, rowH), txt, sf);
 

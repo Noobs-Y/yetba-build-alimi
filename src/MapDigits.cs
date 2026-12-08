@@ -115,6 +115,13 @@ namespace BuildAlimi
         {
             float[,] v = Mask(src);
             int w = v.GetLength(0), h = v.GetLength(1);
+            // 영역 위·아래에 걸친 밝은 가로줄(다른 창 테두리 등)은 글자가 아님 → 지움 (안 지우면 모든 글자와 한 칸으로 합쳐짐)
+            for (int y = 0; y < h; y++)
+            {
+                int on = 0;
+                for (int x = 0; x < w; x++) if (v[x, y] >= 0.2f) on++;
+                if (on > w * 0.8f) for (int x = 0; x < w; x++) v[x, y] = 0f;
+            }
             var lab = new int[w, h];
             var boxes = new List<Rectangle>(); var counts = new List<int>();
             var stack = new Stack<Point>();
@@ -154,6 +161,8 @@ namespace BuildAlimi
             cys.Sort();
             int mid = cys[cys.Count / 2];
             boxes.RemoveAll(delegate(Rectangle r) { return Math.Abs(r.Y + r.Height / 2 - mid) > maxH * 0.75; });
+            // 글자 몇 개 폭보다 긴 납작한 줄도 빼기 (남으면 가로로 겹치는 모든 칸이 하나로 합쳐짐)
+            boxes.RemoveAll(delegate(Rectangle r) { return r.Width > maxH * 3 && r.Height < maxH * 0.3; });
             boxes.Sort(delegate(Rectangle a, Rectangle b) { return a.X.CompareTo(b.X); });
             var cols = new List<Rectangle>();
             foreach (Rectangle r in boxes)

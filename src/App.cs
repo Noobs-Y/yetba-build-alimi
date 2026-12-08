@@ -327,8 +327,8 @@ namespace BuildAlimi
                 skillGrid.CenterX += dx;
                 skillGrid.CenterY += dy;
                 skillOffX += dx; skillOffY += dy;
-                skillGrid.Tile = Math.Max(20, Math.Min(150, skillGrid.Tile + dt));
-                skillPanel.Tile = skillGrid.Tile;
+                skillGrid.Pct = Math.Max(30, Math.Min(150, skillGrid.Pct + dt));
+                skillPanel.Pct = skillGrid.Pct;
                 skillGrid.Place();
                 skillPanel.Render();
                 DelaySave();
@@ -695,8 +695,8 @@ namespace BuildAlimi
             var pick = new PickPointForm("내 캐릭 발밑(그림자 가운데)을 클릭하세요   ·   Esc 취소");
             pick.Picked += delegate(Point p)
             {
-                double t = skillGrid.Tile;
-                double cx = p.X, cy = p.Y - t * 0.44; // 발밑 → 칸 가운데
+                double t = skillGrid.Step;
+                double cx = p.X, cy = p.Y; // 발밑(그림자 가운데) = 서 있는 땅 칸 가운데
                 // 좌표를 방금(0.3초 안) 읽었을 때만: 안 그러면 예전 좌표 기준으로 엉뚱한 보정값이 생김
                 PointF? m = skillCoordFails == 0 && (DateTime.Now - skillCoordAt).TotalSeconds < 0.3 ? SkillModelPos(skillCoord) : null;
                 if (!m.HasValue) { MessageBox.Show(this, "지금 좌표를 못 읽고 있어요. 게임 화면에서 프로필 창 좌표가 보일 때 다시 해 주세요.", AppTitle); return; }
@@ -772,14 +772,17 @@ namespace BuildAlimi
             // 맵 이름을 잠깐 못 읽었을 때(굴을 모름): 걸어서 이어진 좌표면 직전 맵 크기를 그대로 씀
             if (mw == 0 && !other && skillMapW > 0 && skillCoord.X >= 0 && Math.Abs(c.X - skillCoord.X) <= 3 && Math.Abs(c.Y - skillCoord.Y) <= 3) { mw = skillMapW; mh = skillMapH; }
             skillMapW = mw; skillMapH = mh;
-            Rectangle scr = Screen.PrimaryScreen.Bounds;
-            double kx = scr.Width / 1920.0, ky = scr.Height / 1200.0;
-            double step = CfgDouble("SkillStep", CamModel.Step1920);
-            double x = CamModel.Pos(c.X, mw, CfgDouble("SkillHX", CamModel.HalfX), step * kx,
-                scr.X + CfgDouble("SkillVX", CamModel.V1920X) * kx, scr.X + CfgDouble("SkillSX", CamModel.Small1920X) * kx);
-            double y = CamModel.Pos(c.Y, mh, CfgDouble("SkillHY", CamModel.HalfY), step * ky,
-                scr.Y + CfgDouble("SkillVY", CamModel.V1920Y) * ky, scr.Y + CfgDouble("SkillSY", CamModel.Small1920Y) * ky);
-            return new PointF((float)x, (float)y);        }
+            // 게임은 창 크기에 맞춰 그림판을 늘려 그림 → 게임 창 안쪽 영역으로 1920×1200 기준값을 옮김 (칸 간격도 같이 늘어남)
+            double k, ox, oy;
+            CamModel.View(CamModel.GameClient(), out k, out ox, out oy);
+            double step = CfgDouble("SkillStep", CamModel.Step1920) * k;
+            skillGrid.Step = step;
+            double x = CamModel.Pos(c.X, mw, CfgDouble("SkillHX", CamModel.HalfX), step,
+                ox + CfgDouble("SkillVX", CamModel.V1920X) * k, ox + CfgDouble("SkillSX", CamModel.Small1920X) * k);
+            double y = CamModel.Pos(c.Y, mh, CfgDouble("SkillHY", CamModel.HalfY), step,
+                oy + CfgDouble("SkillVY", CamModel.V1920Y) * k, oy + CfgDouble("SkillSY", CamModel.Small1920Y) * k);
+            return new PointF((float)x, (float)y);
+        }
 
         // 좌표 줄만 0.1초마다 찍어 읽음 (경험치 읽기는 1초마다라 칸이 늦게 따라감)
         void SkillCoordLoop()
@@ -846,7 +849,9 @@ namespace BuildAlimi
                 if (c != skillJump) { skillJump = c; return; }
             }
             skillJump = new Point(-1, -1);
-            PointF? m = SkillModelPos(c); // 직전 좌표와 비교하므로 skillCoord 바꾸기 전에
+            double oldStep = skillGrid.Step;
+            PointF? m = SkillModelPos(c); // 직전 좌표와 비교하므로 skillCoord 바꾸기 전에 (칸 간격도 여기서 지금 화면 기준으로)
+            if (Math.Abs(oldStep - skillGrid.Step) > 0.01 && skillGrid.Visible) skillGrid.Place();
             skillCoord = c; skillCoordAt = DateTime.Now;
             bool ok = m.HasValue && skillMapW > 0;
             if (ok != skillPosOk) { skillPosOk = ok; UpdateSkill(); UpdateSkillStatus(); }
@@ -1544,10 +1549,12 @@ namespace BuildAlimi
             double kx = ps.Width / 1920.0, ky = ps.Height / 1200.0;
             skillGrid.CenterX = CfgDouble("SkillCX", ps.X + 893.5 * kx);
             skillGrid.CenterY = CfgDouble("SkillCY", ps.Y + 448 * ky);
-            skillGrid.Tile = Math.Max(20, Math.Min(150, CfgDouble("SkillTile", 55 * ky)));
-            skillOffX = CfgDouble("SkillOX", 0); skillOffY = CfgDouble("SkillOY", 0);
+            // 칸 간격 = 땅 한 칸 (좌표 계산과 같은 값), 칸 그림 크기 = 그 % (예전 SkillTile px 설정은 안 씀)
+            skillGrid.Step = CfgDouble("SkillStep", CamModel.Step1920);
+            skillGrid.Pct = Math.Max(30, Math.Min(150, CfgDouble("SkillPct", 100)));
+            skillOffX = CfgDouble("SkillDX", 0); skillOffY = CfgDouble("SkillDY", 0); // (예전 SkillOX/OY는 게임 창 크기 반영 전 값이라 안 씀)
             if (Math.Abs(skillOffX) > 60 || Math.Abs(skillOffY) > 60) { skillOffX = 0; skillOffY = 0; } // 1칸 넘는 보정은 잘못 짚은 것
-            skillPanel.Tile = skillGrid.Tile;
+            skillPanel.Pct = skillGrid.Pct;
             skillPanel.Location = new Point(cfg.GetInt("SkillPX", ps.X + (int)(1205 * kx)), cfg.GetInt("SkillPY", ps.Y + (int)(58 * ky)));
             EnsureOnScreen(skillPanel);
             loading = false;
@@ -1599,7 +1606,7 @@ namespace BuildAlimi
             cfg.Set("SkillOn", SkillRange.Join(skillPanel.On));
             cfg.Set("SkillLine", SkillRange.Join(skillPanel.Line));
             cfg.Set("SkillFill", SkillRange.Join(skillPanel.Fill));
-            cfg.Set("SkillCX", skillGrid.CenterX); cfg.Set("SkillCY", skillGrid.CenterY); cfg.Set("SkillTile", skillGrid.Tile); cfg.Set("SkillOX", skillOffX); cfg.Set("SkillOY", skillOffY);
+            cfg.Set("SkillCX", skillGrid.CenterX); cfg.Set("SkillCY", skillGrid.CenterY); cfg.Set("SkillPct", skillGrid.Pct); cfg.Set("SkillDX", skillOffX); cfg.Set("SkillDY", skillOffY);
             foreach (KeyValuePair<string, int[]> kv in nameCharTally)
             {
                 int mode = 0; for (int i = 1; i < kv.Value.Length; i++) if (kv.Value[i] > kv.Value[mode]) mode = i;
