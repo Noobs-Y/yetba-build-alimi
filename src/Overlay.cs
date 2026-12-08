@@ -157,7 +157,6 @@ namespace BuildAlimi
 
             string badge = def != null ? def.Ground + " · " + def.Name : "빌드알리미";
             string stageTxt = show ? StageCode.Label(Stage) + "굴" : "";
-            string clock = ShowClock ? DateTime.Now.ToString("tt h:mm:ss", Ko) : "";
             string main;
             float mainEm = em;
             if (show) main = def.Get(Stage);
@@ -259,15 +258,6 @@ namespace BuildAlimi
                             using (var sfnt = new Font(MainFont.FontFamily, sPx, FontStyle.Bold, GraphicsUnit.Pixel))
                             using (var p = TextPath(stageTxt, sfnt, sPx, new RectangleF(hx, yHdr + (hdrH - sPx * 1.15f) / 2, 1000, hdrH * 2), sf))
                                 DrawFancyText(g, p, sPx, Theme.Mix(ca, Color.White, 0.55f), ca, Color.Empty, new RectangleF(hx, yHdr, 100, hdrH));
-                        }
-                        if (clock.Length > 0)
-                        {
-                            float cw = mg.MeasureString(clock, smallFont, 1000, sf).Width;
-                            using (var p = TextPath(clock, smallFont, smallPx, new RectangleF(W - pad - cw - 2, yHdr + (hdrH - smallPx * 1.15f) / 2, cw + 10, hdrH), sf))
-                            {
-                                using (var sp = new Pen(Color.FromArgb(200, 0, 0, 0), smallPx * 0.2f) { LineJoin = LineJoin.Round }) g.DrawPath(sp, p);
-                                using (var b = new SolidBrush(Theme.Mix(TextColor, Color.FromArgb(200, 205, 220), 0.6f))) g.FillPath(b, p);
-                            }
                         }
 
                         // ── 메인 텍스트 ──

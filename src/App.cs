@@ -245,6 +245,14 @@ namespace BuildAlimi
 
         // 굴 그림
         readonly StagePicForm pic = new StagePicForm();
+        readonly ClockForm clock = new ClockForm(); // 출력창 왼쪽 위 큰 시계
+        // 숙제 체크리스트
+        readonly TodoForm todo = new TodoForm();
+        readonly FxButton todoBtn = new FxButton();
+        TodoList todoList;
+        DateTime todoStamp;
+        bool todoShow = true;
+        static string TodoPath { get { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, TodoList.FileName); } }
         readonly FxButton picBtn = new FxButton();
         readonly ContextMenuStrip picMenu = new ContextMenuStrip();
         bool picShow = true;
@@ -289,16 +297,22 @@ namespace BuildAlimi
             overlay.LocationChanged += delegate { DelaySave(); Invalidate(Sc(CardMap), false); };
             overlay.SizeChanged += delegate { DelaySave(); PlacePic(); };
             overlay.LocationChanged += delegate { PlacePic(); };
-            overlay.VisibleChanged += delegate { UpdatePic(); };
+            overlay.VisibleChanged += delegate { UpdatePic(); UpdateClock(); };
+            overlay.LocationChanged += delegate { PlaceClock(); };
+            clock.SizeChanged += delegate { PlaceClock(); };
             expOv.T = tracker;
             expOv.S = session;
             expOv.LocationChanged += delegate { DelaySave(); };
+            todo.LocationChanged += delegate { DelaySave(); };
+            todo.SizeChanged += delegate { DelaySave(); };
+            todo.Changed += delegate { SaveTodo(); };
             expOv.SizeChanged += delegate { DelaySave(); };
             LoadRecentHunts();
             clockTimer.Tick += delegate
             {
                 Invalidate(Sc(0, 0, W0, TitleH));
                 if (tracker.Hunting) Invalidate(Sc(CardHunt), false);
+                TodoTick();
             };
             clockTimer.Start();
             // 빌드목록.txt 저장되면 자동 반영
@@ -382,6 +396,11 @@ namespace BuildAlimi
             editBtn.Click += delegate { OpenBuildFile(); };
             Controls.Add(editBtn);
 
+            todoBtn.Text = "숙제 체크"; todoBtn.Icon = "☑";
+            todoBtn.Bounds = Sc(W0 - 466, 15, 128, 30);
+            todoBtn.Click += delegate { todoShow = !todoShow; UpdateTodo(); SaveSettings(); };
+            Controls.Add(todoBtn);
+
             groundBtn.Bounds = Sc(236, 82, 168, 30);
             groundBtn.Click += delegate { ShowGroundMenu(); };
             Controls.Add(groundBtn);
@@ -437,7 +456,7 @@ namespace BuildAlimi
             tLock.Text = "출력창 고정 (클릭 통과)"; tLock.Bounds = Sc(224, 594, 190, 24);
             tShow.CheckedChanged += delegate { overlay.Visible = tShow.Checked; SaveSettings(); };
             tNext.CheckedChanged += delegate { overlay.ShowNext = tNext.Checked; overlay.Render(); SyncExp(); SaveSettings(); };
-            tClock.CheckedChanged += delegate { overlay.ShowClock = tClock.Checked; overlay.Render(); SyncExp(); SaveSettings(); };
+            tClock.CheckedChanged += delegate { UpdateClock(); SaveSettings(); };
             tLock.CheckedChanged += delegate { overlay.Locked = tLock.Checked; SyncExp(); SaveSettings(); };
             Controls.Add(tShow); Controls.Add(tNext); Controls.Add(tClock); Controls.Add(tLock);
 
@@ -503,6 +522,20 @@ namespace BuildAlimi
             expOv.CaptureVisible = overlay.CaptureVisible;
             pic.CaptureVisible = overlay.CaptureVisible;
             pic.BgColor = overlay.BgColor;
+            clock.MainFont = overlay.MainFont;
+            clock.TextColor = overlay.TextColor;
+            clock.BgColor = overlay.BgColor;
+            clock.BgAlpha = overlay.BgAlpha;
+            clock.CaptureVisible = overlay.CaptureVisible;
+            clock.Render();
+            UpdateClock();
+            todo.MainFont = overlay.MainFont;
+            todo.TextColor = overlay.TextColor;
+            todo.BgColor = overlay.BgColor;
+            todo.BgAlpha = overlay.BgAlpha;
+            todo.CaptureVisible = overlay.CaptureVisible;
+            todo.MoveLocked = overlay.Locked; // 다시 그림
+            UpdateTodo();
             expOv.HasRegion = !expRegion.IsEmpty;
             if (expOv.Locked != overlay.Locked) expOv.Locked = overlay.Locked; // Locked 설정 시 다시 그림
             else expOv.Render();
@@ -547,6 +580,64 @@ namespace BuildAlimi
             if (p == pic.Dot) return;
             pic.Dot = p; pic.DotTile = tile;
             pic.Redraw();
+        }
+
+        // ── 숙제 체크리스트 ──
+        void LoadTodo()
+        {
+            todoList = TodoList.LoadOrCreate(TodoPath);
+            todoList.ApplyState(cfg.Get("TodoState", "").Replace("\\n", "\n"), DateTime.Now);
+            todoStamp = TodoFileTime();
+            todo.List = todoList;
+        }
+
+        static DateTime TodoFileTime()
+        {
+            try { return File.GetLastWriteTimeUtc(TodoPath); } catch { return DateTime.MinValue; }
+        }
+
+        void SaveTodo()
+        {
+            if (todoList == null) return;
+            todoList.Save(TodoPath);
+            todoStamp = TodoFileTime();
+            SaveSettings();
+        }
+
+        // 1초마다: 0시·월요일 0시 넘으면 체크 풀기, 메모장으로 고친 목록 다시 읽기
+        void TodoTick()
+        {
+            if (todoList == null) return;
+            bool changed = todoList.ResetIfNeeded(DateTime.Now);
+            DateTime st = TodoFileTime();
+            if (st != todoStamp)
+            {
+                todoStamp = st;
+                if (File.Exists(TodoPath)) { todoList.MergeFrom(TodoList.LoadOrCreate(TodoPath)); changed = true; }
+            }
+            if (changed) { todo.Render(); SaveSettings(); }
+        }
+
+        void UpdateTodo()
+        {
+            if (!IsHandleCreated) return;
+            todoBtn.Primary = todoShow; todoBtn.Invalidate();
+            if (todoShow && !todo.Visible) todo.Show();
+            else if (!todoShow && todo.Visible) todo.Hide();
+        }
+
+        // ── 큰 시계 ──
+        void UpdateClock()
+        {
+            if (!IsHandleCreated) return;
+            bool want = tClock.Checked && overlay.Visible;
+            if (want && !clock.Visible) { clock.Show(); PlaceClock(); }
+            else if (!want && clock.Visible) clock.Hide();
+        }
+
+        void PlaceClock()
+        {
+            if (clock.Visible) clock.PlaceAbove(StagePics.RealBounds(overlay));
         }
 
         void PlacePic()
@@ -1179,7 +1270,7 @@ namespace BuildAlimi
             tNext.Checked = cfg.Get("ShowNext", "1") == "1";
             overlay.ShowNext = tNext.Checked;
             tClock.Checked = cfg.Get("ShowClock", "1") == "1";
-            overlay.ShowClock = tClock.Checked;
+            overlay.ShowClock = false; // 시계는 따로 (ClockForm)
             tLock.Checked = cfg.Get("Locked", "0") == "1";
             overlay.Locked = tLock.Checked;
             tShow.Checked = cfg.Get("ShowOverlay", "1") == "1";
@@ -1199,6 +1290,11 @@ namespace BuildAlimi
             pic.Side = Math.Max(0, Math.Min(2, cfg.GetInt("PicSide", 0)));
             pic.SizeIndex = Math.Max(0, Math.Min(StagePicForm.Sizes.Length - 1, cfg.GetInt("PicSize", 1)));
             pic.Alpha = Math.Max(20, Math.Min(100, cfg.GetInt("PicAlpha", 100)));
+            LoadTodo();
+            todoShow = cfg.Get("TodoShow", "1") == "1";
+            Rectangle twa = Screen.PrimaryScreen.WorkingArea;
+            todo.Bounds = new Rectangle(cfg.GetInt("TodoX", twa.Right - Theme.S(260)), cfg.GetInt("TodoY", twa.Top + Theme.S(120)), Math.Max(Theme.S(150), cfg.GetInt("TodoW", Theme.S(230))), 60);
+            EnsureOnScreen(todo);
             loading = false;
             SyncExp();
             RefreshAll();
@@ -1241,6 +1337,9 @@ namespace BuildAlimi
             cfg.Set("ShowExp", tExpShow.Checked ? "1" : "0");
             cfg.Set("PicShow", picShow ? "1" : "0");
             cfg.Set("PicDot", picDot ? "1" : "0");
+            cfg.Set("TodoShow", todoShow ? "1" : "0");
+            cfg.Set("TodoX", todo.Left); cfg.Set("TodoY", todo.Top); cfg.Set("TodoW", todo.Width);
+            if (todoList != null) cfg.Set("TodoState", todoList.StateText().Replace("\n", "\\n"));
             cfg.Set("PicSide", pic.Side); cfg.Set("PicSize", pic.SizeIndex); cfg.Set("PicAlpha", pic.Alpha);
             if (WindowState == FormWindowState.Normal) { cfg.Set("MainX", Left); cfg.Set("MainY", Top); }
             cfg.Save();
@@ -1398,6 +1497,8 @@ namespace BuildAlimi
             expOv.Show();
             expOv.Visible = tExpShow.Checked;
             UpdatePic();
+            UpdateClock();
+            UpdateTodo();
             if (SnapDir != null)
             {
                 BeginInvoke(new Action(delegate
@@ -1568,6 +1669,8 @@ namespace BuildAlimi
             overlay.Close();
             expOv.Close();
             pic.Close();
+            clock.Close();
+            todo.Close();
             base.OnFormClosing(e);
         }
     }
