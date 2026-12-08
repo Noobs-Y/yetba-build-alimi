@@ -19,6 +19,7 @@ namespace BuildAlimi
         public string Label = "";// 예: 5-19, 19
         public float Worst;      // 가장 덜 닮은 칸의 차이
         public string Log = "";
+        public int NameChars = -1; // 숫자 앞 이름 글자 수 (폭으로 어림: 흉노족=3, 만리장성=4). 같은 숫자라도 다른 맵인지 가리는 데 씀
     }
 
     public static class MapDigits
@@ -360,6 +361,8 @@ namespace BuildAlimi
             string s = new string(chars.ToArray());
             // 형식: 숫자 1~3개, 또는 숫자 1~2개 - 숫자 1~3개
             var r = new MapDigitsResult { Worst = worst, Log = log.ToString() };
+            // 이름 폭: 첫 조각 왼쪽 ~ 숫자 시작. 한글 한 글자 ≈ 글자 높이 × 1.09 (게임 화면에서 잼: 흉노족 75px, 만리장성 101px, 높이 23)
+            if (i >= 0 && i + 1 < gs.Count && chars.Count > 0 && rowH > 0) r.NameChars = (int)Math.Round((gs[i + 1].R.X - gs[0].R.X) / (rowH * 1.09f));
             int dash = s.IndexOf('-');
             if (dash < 0)
             {

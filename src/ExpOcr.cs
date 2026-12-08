@@ -531,16 +531,29 @@ namespace BuildAlimi
         // 숫자 8개를 모두 확실하게 읽어야 인정. 못 읽으면 (-1,-1)
         public static Point ReadCoords(Bitmap src, StringBuilder log)
         {
-            Point fail = new Point(-1, -1);
-            if (src == null || lastIcon.IsEmpty || lastIconSrc != src.Size) { if (log != null) log.Append("아이콘 없음"); return fail; }
+            if (src == null) return new Point(-1, -1);
+            Rectangle r = CoordLine(src.Size);
+            if (r.IsEmpty) { if (log != null) log.Append("아이콘 없음 / 좌표 줄이 영역 밖"); return new Point(-1, -1); }
+            using (Bitmap line = src.Clone(r, PixelFormat.Format32bppArgb)) return ReadCoordLine(line, log);
+        }
+
+        // 경험치 영역(크기 src) 안에서 좌표 줄 자리. 경험치 아이콘을 아직 못 찾았으면 Empty
+        //   (스킬 범위 칸이 캐릭을 따라가도록 이 줄만 자주 찍어 읽음)
+        public static Rectangle CoordLine(Size src)
+        {
             Rectangle ic = lastIcon;
+            if (ic.IsEmpty || lastIconSrc != src) return Rectangle.Empty;
             int x0 = Math.Min(src.Width - 1, ic.Right);
             int y0 = Math.Min(src.Height - 1, ic.Bottom + (int)(ic.Height * 0.8));
             int y1 = Math.Min(src.Height, ic.Bottom + (int)(ic.Height * 2.3));
-            if (y1 - y0 < 6 || src.Width - x0 < ic.Width) { if (log != null) log.Append("좌표 줄이 영역 밖"); return fail; }
-            List<Glyph> gs;
-            using (Bitmap line = src.Clone(new Rectangle(x0, y0, src.Width - x0, y1 - y0), PixelFormat.Format32bppArgb))
-                gs = Segment(BrightMask(line));
+            if (y1 - y0 < 6 || src.Width - x0 < ic.Width) return Rectangle.Empty;
+            return new Rectangle(x0, y0, src.Width - x0, y1 - y0);
+        }
+
+        public static Point ReadCoordLine(Bitmap line, StringBuilder log)
+        {
+            Point fail = new Point(-1, -1);
+            List<Glyph> gs = Segment(BrightMask(line));
             // 창 테두리 같은 조각 제거: 숫자 높이·윗선과 다른 조각
             if (gs.Count > 8)
             {
@@ -564,7 +577,8 @@ namespace BuildAlimi
             {
                 float d, mg;
                 char c = Classify(g, out d, out mg);
-                bool good = (d <= MaxDist && mg >= MinMargin) || (d <= 14f && mg >= 4f);
+                // 좌표 줄은 숫자뿐이고 글씨가 깨끗해서 조금 더 너그럽게 (게임 속 0020의 2가 9.1로 아슬아슬하게 빠졌음)
+                bool good = (d <= 11f && mg >= MinMargin) || (d <= 14f && mg >= 3.5f);
                 if (!good) { if (log != null) log.Append(sb + "(" + c + "?" + d.ToString("0.0") + "/" + mg.ToString("0.0") + ")"); return fail; }
                 sb.Append(c);
             }

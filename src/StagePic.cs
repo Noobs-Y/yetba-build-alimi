@@ -154,6 +154,9 @@ namespace BuildAlimi
             if (cache.TryGetValue(k + "|" + pic.Width + "x" + pic.Height, out g)) return g;
             try { g = Analyze(pic); } catch { g = new PicGrid(); }
             g.key = k;
+            Size fix = FixedSize(k);
+            if (!fix.IsEmpty && g.Map.Width > 0)
+                g.Cands.Insert(0, new Cand { Nx = fix.Width, Ny = fix.Height, Tx = g.Map.Width / (float)fix.Width, Ty = g.Map.Height / (float)fix.Height, Score = 1 });
             Point s;
             if (Seen().TryGetValue(k, out s)) { g.maxX = s.X; g.maxY = s.Y; }
             g.Choose();
@@ -161,6 +164,34 @@ namespace BuildAlimi
             return g;
         }
 
+        // ── 그림으로 칸 수를 잘못 잡는 굴의 실제 크기 ──
+        //   기본값 + exe 옆 맵크기.txt ("흉노족\10굴=50x50", 확장자 빼고)
+        //   흉노족10: 그림 무늬로는 110×107로 잡히지만 게임에서 좌표 45일 때 캐릭 화면 위치로 세로 50칸 (같은 모양인 5-10굴도 50×50)
+        static readonly Dictionary<string, Size> fixedDefault = new Dictionary<string, Size>(StringComparer.OrdinalIgnoreCase)
+        {
+            { "흉노족\\10굴", new Size(50, 50) },
+        };
+        public static string FixedPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "맵크기.txt");
+
+        static Size FixedSize(string key)
+        {
+            string k = Path.Combine(Path.GetDirectoryName(key) ?? "", Path.GetFileNameWithoutExtension(key));
+            try
+            {
+                if (File.Exists(FixedPath))
+                    foreach (string line in File.ReadAllLines(FixedPath, System.Text.Encoding.UTF8))
+                    {
+                        string[] p = line.Split('=');
+                        if (p.Length != 2 || !string.Equals(p[0].Trim(), k, StringComparison.OrdinalIgnoreCase)) continue;
+                        string[] wh = p[1].Trim().ToLowerInvariant().Split('x', '×');
+                        int w, h;
+                        if (wh.Length == 2 && int.TryParse(wh[0], out w) && int.TryParse(wh[1], out h) && w > 0 && h > 0) return new Size(w, h);
+                    }
+            }
+            catch { }
+            Size s;
+            return fixedDefault.TryGetValue(k, out s) ? s : Size.Empty;
+        }
         // ── 기억한 최대 좌표 (굴그림칸.txt: "흉노족\16굴.jpg|31|37") ──
         public static string SeenPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "굴그림칸.txt");
         static Dictionary<string, Point> seen;

@@ -27,6 +27,7 @@ namespace BuildAlimi
     {
         public string Text = "";
         public int Stage = -1;
+        public int NameChars = -1;     // 맵 이름 글자 수 어림 (MapDigitsResult.NameChars)
         public string Digits = "";
         public bool Weak;
         public string Method = "OCR";   // 모양 / OCR
@@ -111,6 +112,7 @@ namespace BuildAlimi
             }
             info.Text = r.Label + "굴";            // "5-19굴" → FloorOf 가 앞번호 5 를 꺼냄
             info.Stage = r.Stage;
+            info.NameChars = r.NameChars;
             info.Digits = r.Stage.ToString();
             info.Candidates.Add(new OcrCandidate { Variant = MethodDigits + " " + r.Log, Text = info.Text, Stage = r.Stage, Digits = info.Digits });
             return info;

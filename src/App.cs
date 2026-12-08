@@ -253,6 +253,19 @@ namespace BuildAlimi
         DateTime todoStamp;
         bool todoShow = true;
         static string TodoPath { get { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, TodoList.FileName); } }
+        // 스킬 범위 (내 캐릭 주변 칸)
+        readonly SkillGridForm skillGrid = new SkillGridForm();
+        readonly SkillPanelForm skillPanel = new SkillPanelForm();
+        readonly FxButton skillBtn = new FxButton();
+        bool skillShow;
+        // 내 캐릭 따라가기 (저장한 캐릭 모양을 화면에서 찾음)
+        Point skillCoord = new Point(-1, -1); // 마지막으로 읽은 내 좌표 (스킬 범위용, 0.1초마다)
+        int skillCoordFails;
+        DateTime skillCoordAt;
+        int skillMapW, skillMapH; // 마지막으로 쓴 맵 크기 (칸)
+        bool skillPosOk; // 좌표·맵 크기를 알아서 칸 자리를 계산할 수 있음
+        Point skillJump = new Point(-1, -1); // 크게 바뀐 좌표 (한 번 더 같게 읽히면 인정)
+        double skillOffX, skillOffY; // 위치 버튼으로 맞춘 값: 찾은 캐릭 자리 + 이만큼
         readonly FxButton picBtn = new FxButton();
         readonly ContextMenuStrip picMenu = new ContextMenuStrip();
         bool picShow = true;
@@ -306,6 +319,20 @@ namespace BuildAlimi
             todo.LocationChanged += delegate { DelaySave(); };
             todo.SizeChanged += delegate { DelaySave(); };
             todo.Changed += delegate { SaveTodo(); };
+            skillPanel.LocationChanged += delegate { DelaySave(); };
+            skillPanel.Toggled += delegate { skillGrid.Render(); SaveSettings(); };
+            skillPanel.PickChar += PickCharPos;
+            skillPanel.Adjust += delegate(int dx, int dy, double dt)
+            {
+                skillGrid.CenterX += dx;
+                skillGrid.CenterY += dy;
+                skillOffX += dx; skillOffY += dy;
+                skillGrid.Tile = Math.Max(20, Math.Min(150, skillGrid.Tile + dt));
+                skillPanel.Tile = skillGrid.Tile;
+                skillGrid.Place();
+                skillPanel.Render();
+                DelaySave();
+            };
             expOv.SizeChanged += delegate { DelaySave(); };
             LoadRecentHunts();
             clockTimer.Tick += delegate
@@ -400,6 +427,11 @@ namespace BuildAlimi
             todoBtn.Bounds = Sc(W0 - 466, 15, 128, 30);
             todoBtn.Click += delegate { todoShow = !todoShow; UpdateTodo(); SaveSettings(); };
             Controls.Add(todoBtn);
+
+            skillBtn.Text = "스킬 범위"; skillBtn.Icon = "▦";
+            skillBtn.Bounds = Sc(W0 - 602, 15, 128, 30);
+            skillBtn.Click += delegate { skillShow = !skillShow; UpdateSkill(); SaveSettings(); };
+            Controls.Add(skillBtn);
 
             groundBtn.Bounds = Sc(236, 82, 168, 30);
             groundBtn.Click += delegate { ShowGroundMenu(); };
@@ -536,6 +568,17 @@ namespace BuildAlimi
             todo.CaptureVisible = overlay.CaptureVisible;
             todo.MoveLocked = overlay.Locked; // 다시 그림
             UpdateTodo();
+            skillPanel.MainFont = overlay.MainFont;
+            skillPanel.TextColor = overlay.TextColor;
+            skillPanel.BgColor = overlay.BgColor;
+            skillPanel.BgAlpha = overlay.BgAlpha;
+            skillPanel.CaptureVisible = overlay.CaptureVisible;
+            skillPanel.MoveLocked = overlay.Locked; // 다시 그림 (고정 해제 = 위치·칸 크기 맞추기 버튼)
+            skillGrid.CaptureVisible = overlay.CaptureVisible;
+            skillGrid.ShowMine = !overlay.Locked;
+            UpdateSkillStatus();
+            skillGrid.Render();
+            UpdateSkill();
             expOv.HasRegion = !expRegion.IsEmpty;
             if (expOv.Locked != overlay.Locked) expOv.Locked = overlay.Locked; // Locked 설정 시 다시 그림
             else expOv.Render();
@@ -624,6 +667,199 @@ namespace BuildAlimi
             todoBtn.Primary = todoShow; todoBtn.Invalidate();
             if (todoShow && !todo.Visible) todo.Show();
             else if (!todoShow && todo.Visible) todo.Hide();
+        }
+
+        // ── 스킬 범위 ──
+        void UpdateSkill()
+        {
+            if (!IsHandleCreated) return;
+            skillBtn.Primary = skillShow; skillBtn.Invalidate();
+            if (skillShow)
+            {
+                // 맵 크기를 아는 곳(굴 그림이 있는 굴)에서만 칸을 그림: 모르면 엉뚱한 곳에 그려짐
+                if (skillPosOk) { if (!skillGrid.Visible) skillGrid.Show(); }
+                else if (skillGrid.Visible) skillGrid.Hide();
+                if (!skillPanel.Visible) skillPanel.Show();
+                skillGrid.Place();
+            }
+            else
+            {
+                if (skillGrid.Visible) skillGrid.Hide();
+                if (skillPanel.Visible) skillPanel.Hide();
+            }
+        }
+
+        // 고정 풀고 [캐릭 짚기]: 화면에서 내 캐릭 발밑을 클릭 → 좌표로 계산한 자리와의 차이를 보정값으로 기억
+        void PickCharPos()
+        {
+            var pick = new PickPointForm("내 캐릭 발밑(그림자 가운데)을 클릭하세요   ·   Esc 취소");
+            pick.Picked += delegate(Point p)
+            {
+                double t = skillGrid.Tile;
+                double cx = p.X, cy = p.Y - t * 0.44; // 발밑 → 칸 가운데
+                // 좌표를 방금(0.3초 안) 읽었을 때만: 안 그러면 예전 좌표 기준으로 엉뚱한 보정값이 생김
+                PointF? m = skillCoordFails == 0 && (DateTime.Now - skillCoordAt).TotalSeconds < 0.3 ? SkillModelPos(skillCoord) : null;
+                if (!m.HasValue) { MessageBox.Show(this, "지금 좌표를 못 읽고 있어요. 게임 화면에서 프로필 창 좌표가 보일 때 다시 해 주세요.", AppTitle); return; }
+                double ox = cx - m.Value.X, oy = cy - m.Value.Y;
+                // 보정은 1칸 안쪽만 (그보다 멀면 계산이 이 맵에서 틀린 것 → 보정값으로 덮으면 다른 곳에서 더 어긋남)
+                if (Math.Abs(ox) > t || Math.Abs(oy) > t)
+                {
+                    MessageBox.Show(this, "클릭한 자리가 계산한 자리와 1칸 넘게 달라요 (" + (int)ox + ", " + (int)oy + "px).\r\n이 맵 계산이 틀린 것 같아요. 맵 이름·좌표가 보이게 스샷을 보내 주세요.", AppTitle);
+                    return;
+                }
+                skillOffX = ox; skillOffY = oy;
+                skillGrid.CenterX = cx; skillGrid.CenterY = cy;
+                skillGrid.Place();
+                UpdateSkillStatus();
+                DelaySave();
+            };
+            pick.Show();
+        }
+
+        void UpdateSkillStatus()
+        {
+            string st = null;
+            if (expRegion.IsEmpty) st = "경험치 영역(프로필 창) 지정 필요";
+            else if (skillCoordFails >= 20) st = "좌표를 못 읽음 (프로필 창)";
+            else if (!skillPosOk) st = "굴 그림 없는 맵이라 칸 숨김";
+            if (st == skillPanel.Status) return;
+            skillPanel.Status = st;
+            skillPanel.Render();
+        }
+
+        // ── 맵 이름 글자 수 (숫자만 같은 다른 맵 가리기: 흉노족4 ↔ 만리장성4) ──
+        //   사냥터마다 가장 자주 본 글자 수를 그 사냥터 이름 길이로 봄 (ini NameChars_사냥터 에 기억)
+        int lastNameChars = -1;
+        readonly Dictionary<string, int[]> nameCharTally = new Dictionary<string, int[]>();
+
+        void NoteNameChars(OcrResultInfo res)
+        {
+            lastNameChars = res.Stage >= 0 ? res.NameChars : -1;
+            if (curGround == null || lastNameChars < 1 || lastNameChars > 15) return;
+            int[] t;
+            if (!nameCharTally.TryGetValue(curGround.Name, out t))
+            {
+                t = new int[16];
+                int saved = cfg.GetInt("NameChars_" + curGround.Name, 0);
+                if (saved > 0 && saved < 16) t[saved] = 30; // 전에 확인한 값은 30번 본 것으로 시작
+                nameCharTally[curGround.Name] = t;
+            }
+            if (t[lastNameChars] < 100000) t[lastNameChars]++;
+        }
+
+        // 지금 맵 이름 글자 수가 이 사냥터 이름 길이와 다르면 true (확실할 때만: 5번 넘게 본 값 기준)
+        bool OtherMapSameNumber()
+        {
+            if (curGround == null || lastNameChars < 1) return false;
+            int[] t;
+            if (!nameCharTally.TryGetValue(curGround.Name, out t)) return false;
+            int mode = 0;
+            for (int i = 1; i < t.Length; i++) if (t[i] > t[mode]) mode = i;
+            return t[mode] >= 5 && lastNameChars != mode;
+        }
+        // 좌표 + 맵 크기 → 칸 가운데 (보정값 빼고). 좌표 모르면 null
+        PointF? SkillModelPos(Point c)
+        {
+            if (c.X < 0) return null;
+            int mw = 0, mh = 0;
+            bool other = OtherMapSameNumber(); // 예: 흉노족 빌드인데 만리장성4 → 굴 그림 크기를 쓰면 안 됨
+            if (curGround != null && !other)
+            {
+                string path = StagePics.Find(curGround.Name, shownStage, PicPlainToo);
+                PicGrid g = path != null ? PicGrid.For(path, StagePics.Load(path)) : null;
+                if (g != null && g.Cur != null) { mw = g.Cur.Nx; mh = g.Cur.Ny; }
+            }
+            // 맵 이름을 잠깐 못 읽었을 때(굴을 모름): 걸어서 이어진 좌표면 직전 맵 크기를 그대로 씀
+            if (mw == 0 && !other && skillMapW > 0 && skillCoord.X >= 0 && Math.Abs(c.X - skillCoord.X) <= 3 && Math.Abs(c.Y - skillCoord.Y) <= 3) { mw = skillMapW; mh = skillMapH; }
+            skillMapW = mw; skillMapH = mh;
+            Rectangle scr = Screen.PrimaryScreen.Bounds;
+            double kx = scr.Width / 1920.0, ky = scr.Height / 1200.0;
+            double step = CfgDouble("SkillStep", CamModel.Step1920);
+            double x = CamModel.Pos(c.X, mw, CfgDouble("SkillHX", CamModel.HalfX), step * kx,
+                scr.X + CfgDouble("SkillVX", CamModel.V1920X) * kx, scr.X + CfgDouble("SkillSX", CamModel.Small1920X) * kx);
+            double y = CamModel.Pos(c.Y, mh, CfgDouble("SkillHY", CamModel.HalfY), step * ky,
+                scr.Y + CfgDouble("SkillVY", CamModel.V1920Y) * ky, scr.Y + CfgDouble("SkillSY", CamModel.Small1920Y) * ky);
+            return new PointF((float)x, (float)y);        }
+
+        // 좌표 줄만 0.1초마다 찍어 읽음 (경험치 읽기는 1초마다라 칸이 늦게 따라감)
+        void SkillCoordLoop()
+        {
+            while (running)
+            {
+                Thread.Sleep(100);
+                if (!skillShow) continue;
+                Rectangle r;
+                lock (expLock) r = expRegion;
+                if (r.IsEmpty) continue;
+                Point c = new Point(-1, -1);
+                try
+                {
+                    Rectangle line = ExpOcr.CoordLine(r.Size);
+                    if (line.IsEmpty) CoordLog(null, "좌표 줄 자리 모름 (경험치 아이콘 못 찾음)", c);
+                    else
+                        using (var b = new Bitmap(line.Width, line.Height, PixelFormat.Format32bppArgb))
+                        {
+                            using (Graphics g = Graphics.FromImage(b)) g.CopyFromScreen(r.X + line.X, r.Y + line.Y, 0, 0, line.Size);
+                            var log = new StringBuilder();
+                            c = ExpOcr.ReadCoordLine(b, log);
+                            Point prev = skillCoord;
+                            if (c.X < 0) CoordLog(b, "못 읽음: " + log, c);
+                            else if (prev.X >= 0 && (Math.Abs(c.X - prev.X) > 3 || Math.Abs(c.Y - prev.Y) > 3)) CoordLog(b, "크게 바뀜 " + prev.X + "," + prev.Y + " → " + log, c);
+                        }
+                }
+                catch (Exception ex) { CoordLog(null, "오류: " + ex.Message, c); }
+                try { BeginInvoke(new Action(delegate { OnSkillCoord(c); })); } catch { }
+            }
+        }
+
+        // "인식 실패한 그림 저장"이 켜져 있으면 좌표 줄 문제를 인식실패\좌표_*.png + 기록.txt 에 남김 (3초에 한 번까지)
+        DateTime coordLogAt = DateTime.MinValue;
+        void CoordLog(Bitmap line, string why, Point c)
+        {
+            if (!tSaveFail.Checked || (DateTime.Now - coordLogAt).TotalSeconds < 3) return;
+            coordLogAt = DateTime.Now;
+            try
+            {
+                string dir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "인식실패");
+                Directory.CreateDirectory(dir);
+                string name = "좌표_" + DateTime.Now.ToString("yyyyMMdd_HHmmss_fff") + ".png";
+                if (line != null) line.Save(Path.Combine(dir, name), ImageFormat.Png);
+                Rectangle r; lock (expLock) r = expRegion;
+                File.AppendAllText(Path.Combine(dir, "기록.txt"), (line != null ? name : "좌표_" + DateTime.Now.ToString("HHmmss_fff")) + "  " + why + "  (영역 " + r + ", 줄 " + ExpOcr.CoordLine(r.Size) + ")\r\n", Encoding.UTF8);
+            }
+            catch { }
+        }
+        void OnSkillCoord(Point c)
+        {
+            if (c.X < 0)
+            {
+                if (skillCoordFails < 1000) skillCoordFails++;
+                if (skillCoordFails >= 20 && skillPosOk) { skillPosOk = false; UpdateSkill(); } // 2초 넘게 못 읽으면 예전 자리에 남기지 않음
+                UpdateSkillStatus();
+                return;
+            }
+            skillCoordFails = 0;
+            UpdateSkillStatus();
+            // 걸어서는 한 번에 2칸 넘게 못 감 → 크게 바뀐 좌표는 같은 값을 두 번 연속 읽어야 인정 (가끔 잘못 읽힘: 31,0 · 19,5 등)
+            if (skillCoord.X < 0 || Math.Abs(c.X - skillCoord.X) > 2 || Math.Abs(c.Y - skillCoord.Y) > 2)
+            {
+                if (c != skillJump) { skillJump = c; return; }
+            }
+            skillJump = new Point(-1, -1);
+            PointF? m = SkillModelPos(c); // 직전 좌표와 비교하므로 skillCoord 바꾸기 전에
+            skillCoord = c; skillCoordAt = DateTime.Now;
+            bool ok = m.HasValue && skillMapW > 0;
+            if (ok != skillPosOk) { skillPosOk = ok; UpdateSkill(); UpdateSkillStatus(); }
+            if (!ok) return;
+            double x = m.Value.X + skillOffX, y = m.Value.Y + skillOffY;
+            if (Math.Abs(x - skillGrid.CenterX) < 0.5 && Math.Abs(y - skillGrid.CenterY) < 0.5) return;
+            skillGrid.CenterX = x; skillGrid.CenterY = y;
+            if (skillGrid.Visible) skillGrid.Place();
+        }
+        double CfgDouble(string key, double def)
+        {
+            double v;
+            return double.TryParse(cfg.Get(key, ""), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out v) ? v : def;
         }
 
         // ── 큰 시계 ──
@@ -1295,6 +1531,20 @@ namespace BuildAlimi
             Rectangle twa = Screen.PrimaryScreen.WorkingArea;
             todo.Bounds = new Rectangle(cfg.GetInt("TodoX", twa.Right - Theme.S(260)), cfg.GetInt("TodoY", twa.Top + Theme.S(120)), Math.Max(Theme.S(150), cfg.GetInt("TodoW", Theme.S(230))), 60);
             EnsureOnScreen(todo);
+            // 스킬 범위: 기본값은 1920x1200 전체창모드에서 잰 내 캐릭 칸 (중심 893.5,448 / 한 칸 55)
+            skillShow = cfg.Get("SkillShow", "0") == "1";
+            skillPanel.On = SkillRange.Parse(cfg.Get("SkillOn", ""));
+            skillGrid.On = skillPanel.On;
+            Rectangle ps = Screen.PrimaryScreen.Bounds;
+            double kx = ps.Width / 1920.0, ky = ps.Height / 1200.0;
+            skillGrid.CenterX = CfgDouble("SkillCX", ps.X + 893.5 * kx);
+            skillGrid.CenterY = CfgDouble("SkillCY", ps.Y + 448 * ky);
+            skillGrid.Tile = Math.Max(20, Math.Min(150, CfgDouble("SkillTile", 55 * ky)));
+            skillOffX = CfgDouble("SkillOX", 0); skillOffY = CfgDouble("SkillOY", 0);
+            if (Math.Abs(skillOffX) > 60 || Math.Abs(skillOffY) > 60) { skillOffX = 0; skillOffY = 0; } // 1칸 넘는 보정은 잘못 짚은 것
+            skillPanel.Tile = skillGrid.Tile;
+            skillPanel.Location = new Point(cfg.GetInt("SkillPX", ps.X + (int)(1205 * kx)), cfg.GetInt("SkillPY", ps.Y + (int)(58 * ky)));
+            EnsureOnScreen(skillPanel);
             loading = false;
             SyncExp();
             RefreshAll();
@@ -1340,6 +1590,15 @@ namespace BuildAlimi
             cfg.Set("TodoShow", todoShow ? "1" : "0");
             cfg.Set("TodoX", todo.Left); cfg.Set("TodoY", todo.Top); cfg.Set("TodoW", todo.Width);
             if (todoList != null) cfg.Set("TodoState", todoList.StateText().Replace("\n", "\\n"));
+            cfg.Set("SkillShow", skillShow ? "1" : "0");
+            cfg.Set("SkillOn", SkillRange.Join(skillPanel.On));
+            cfg.Set("SkillCX", skillGrid.CenterX); cfg.Set("SkillCY", skillGrid.CenterY); cfg.Set("SkillTile", skillGrid.Tile); cfg.Set("SkillOX", skillOffX); cfg.Set("SkillOY", skillOffY);
+            foreach (KeyValuePair<string, int[]> kv in nameCharTally)
+            {
+                int mode = 0; for (int i = 1; i < kv.Value.Length; i++) if (kv.Value[i] > kv.Value[mode]) mode = i;
+                if (kv.Value[mode] >= 30) cfg.Set("NameChars_" + kv.Key, mode);
+            }
+            cfg.Set("SkillPX", skillPanel.Left); cfg.Set("SkillPY", skillPanel.Top);
             cfg.Set("PicSide", pic.Side); cfg.Set("PicSize", pic.SizeIndex); cfg.Set("PicAlpha", pic.Alpha);
             if (WindowState == FormWindowState.Normal) { cfg.Set("MainX", Left); cfg.Set("MainY", Top); }
             cfg.Save();
@@ -1499,6 +1758,7 @@ namespace BuildAlimi
             UpdatePic();
             UpdateClock();
             UpdateTodo();
+            UpdateSkill();
             if (SnapDir != null)
             {
                 BeginInvoke(new Action(delegate
@@ -1508,6 +1768,7 @@ namespace BuildAlimi
                 }));
                 return;
             }
+            new Thread(SkillCoordLoop) { IsBackground = true }.Start();
             new Thread(ExpLoop) { IsBackground = true }.Start(); // 경험치는 모양 비교라 OCR 없이도 동작
             if (JustUpdated)
                 BeginInvoke(new Action(delegate
@@ -1582,6 +1843,7 @@ namespace BuildAlimi
 
         void OnRecognized(Bitmap bmp, OcrResultInfo res)
         {
+            NoteNameChars(res);
             // 앞번호까지 붙인 맵 코드 (흉노족5-2 → 5002, 흉노족2 → 2)
             int floor = MapOcr.FloorOf(res.Text);
             int stage = StageCode.Make(floor, res.Stage);
@@ -1671,6 +1933,8 @@ namespace BuildAlimi
             pic.Close();
             clock.Close();
             todo.Close();
+            skillGrid.Close();
+            skillPanel.Close();
             base.OnFormClosing(e);
         }
     }
