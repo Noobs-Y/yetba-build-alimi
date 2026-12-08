@@ -275,6 +275,24 @@ namespace BuildAlimi
             for (int x = 0; x < w; x++) if (colOn[x] > h / 2) { if (L < 0) L = x; R = x + 1; }
             for (int y = 0; y < h; y++) if (rowOn[y] > w / 2) { if (T < 0) T = y; B = y + 1; }
             if (L < 0 || T < 0 || R - L < 40 || B - T < 40) return res;
+            Fit(res, gray, L, T, R, B);
+            // 못 찾았으면: 맵이 화면보다 작은 굴(균열33 등)은 틀 안 양옆·위아래가 검정 → 가운데서 바깥으로 가다 거의 다 검은 줄에서 자르고 다시
+            if (res.Cands.Count == 0)
+            {
+                int cx = (L + R) / 2, cy = (T + B) / 2, L2 = L, R2 = R, T2 = T, B2 = B;
+                for (int x = cx; x > L; x--) if (DarkCol(gray, x, T, B)) { L2 = x + 1; break; }
+                for (int x = cx; x < R; x++) if (DarkCol(gray, x, T, B)) { R2 = x; break; }
+                for (int y = cy; y > T; y--) if (DarkRow(gray, y, L2, R2)) { T2 = y + 1; break; }
+                for (int y = cy; y < B; y++) if (DarkRow(gray, y, L2, R2)) { B2 = y; break; }
+                if ((L2 > L || R2 < R || T2 > T || B2 < B) && R2 - L2 >= 40 && B2 - T2 >= 40) Fit(res, gray, L2, T2, R2, B2);
+            }
+            if (Debug != null) foreach (Cand c in res.Cands) Debug.Append(" " + c.Nx + "x" + c.Ny + "=" + c.Score.ToString("0.000"));
+            return res;
+        }
+
+        static void Fit(PicGrid res, float[,] gray, int L, int T, int R, int B)
+        {
+            res.Cands.Clear();
             res.Map = Rectangle.FromLTRB(L, T, R, B);
             int W = R - L, H = B - T;
             // 3) 가로·세로로 d 만큼 밀었을 때 평균 차이 (맵 안쪽만)
@@ -316,8 +334,17 @@ namespace BuildAlimi
                 if (fine == null) break;
                 res.Cands.Remove(fine); res.Cands.Insert(0, fine);
             }
-            if (Debug != null) foreach (Cand c in res.Cands) Debug.Append(" " + c.Nx + "x" + c.Ny + "=" + c.Score.ToString("0.000"));
-            return res;
+        }
+
+        static bool DarkCol(float[,] g, int x, int t, int b)
+        {
+            int n = 0; for (int y = t; y < b; y++) if (g[x, y] < 16) n++;
+            return n > (b - t) * 0.9;
+        }
+        static bool DarkRow(float[,] g, int y, int l, int r)
+        {
+            int n = 0; for (int x = l; x < r; x++) if (g[x, y] < 16) n++;
+            return n > (r - l) * 0.9;
         }
 
         // 간격 v 에서 차이가 양옆(±3)보다 얼마나 작은지 (비율)

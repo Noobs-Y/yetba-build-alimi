@@ -1535,6 +1535,11 @@ namespace BuildAlimi
             skillShow = cfg.Get("SkillShow", "0") == "1";
             skillPanel.On = SkillRange.Parse(cfg.Get("SkillOn", ""));
             skillGrid.On = skillPanel.On;
+            // 선 표시·색 채우기 (처음엔 전부 색 채우기만 = 예전 모양)
+            skillPanel.Line = SkillRange.Parse(cfg.Get("SkillLine", ""));
+            skillPanel.Fill = SkillRange.Parse(cfg.Get("SkillFill", string.Join(",", Array.ConvertAll(SkillRange.All, s => s.Name))));
+            skillGrid.Line = skillPanel.Line;
+            skillGrid.Fill = skillPanel.Fill;
             Rectangle ps = Screen.PrimaryScreen.Bounds;
             double kx = ps.Width / 1920.0, ky = ps.Height / 1200.0;
             skillGrid.CenterX = CfgDouble("SkillCX", ps.X + 893.5 * kx);
@@ -1592,6 +1597,8 @@ namespace BuildAlimi
             if (todoList != null) cfg.Set("TodoState", todoList.StateText().Replace("\n", "\\n"));
             cfg.Set("SkillShow", skillShow ? "1" : "0");
             cfg.Set("SkillOn", SkillRange.Join(skillPanel.On));
+            cfg.Set("SkillLine", SkillRange.Join(skillPanel.Line));
+            cfg.Set("SkillFill", SkillRange.Join(skillPanel.Fill));
             cfg.Set("SkillCX", skillGrid.CenterX); cfg.Set("SkillCY", skillGrid.CenterY); cfg.Set("SkillTile", skillGrid.Tile); cfg.Set("SkillOX", skillOffX); cfg.Set("SkillOY", skillOffY);
             foreach (KeyValuePair<string, int[]> kv in nameCharTally)
             {
@@ -1857,6 +1864,8 @@ namespace BuildAlimi
                 int fixedX = MapOcr.CorrectToNext(res.Stage, res.Digits, StageCode.X(shownStage), nextX, curBuild.Has(stage));
                 if (fixedX != res.Stage) { lastCorrectedFrom = res.Digits; stage = StageCode.Make(floor, fixedX); }
             }
+            // 숫자만 같은 다른 맵(흉노족 빌드인데 만리장성4) → 사냥터 밖처럼 굴 없음으로
+            if (OtherMapSameNumber()) stage = -1;
             bool ok = IsValid(stage);
             if (tSaveFail.Checked && (!ok || lastCorrectedFrom != null)) SaveFailCapture(bmp, res, stage);
             preview.Ok = ok;

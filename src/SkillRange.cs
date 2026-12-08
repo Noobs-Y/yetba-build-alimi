@@ -124,6 +124,7 @@ namespace BuildAlimi
     {
         public double CenterX, CenterY, Tile = 55;
         public HashSet<string> On = new HashSet<string>();
+        public HashSet<string> Line = new HashSet<string>(), Fill = new HashSet<string>(); // 스킬마다 선 표시·색 채우기
         public bool ShowMine; // 위치 맞출 때 내 칸 흰 테두리
 
         public SkillGridForm()
@@ -168,11 +169,15 @@ namespace BuildAlimi
                     foreach (SkillDef s in SkillRange.All)
                     {
                         if (!On.Contains(s.Name)) continue;
+                        bool fill = Fill.Contains(s.Name), line = Line.Contains(s.Name);
+                        float lw = (float)Math.Max(1.5, Tile * 2.5 / 55.0); // 선 굵기 (55px일 때 2.5px)
                         using (var b = new SolidBrush(Color.FromArgb(70, s.Color)))
+                        using (var pen = new Pen(Color.FromArgb(230, s.Color), lw))
                             foreach (Point p in SkillRange.Offsets(s))
                             {
                                 RectangleF c = SkillRange.Cell(CenterX, CenterY, Tile, p.X, p.Y, r.Location);
-                                g.FillRectangle(b, c.X + gap, c.Y + gap, c.Width - gap * 2, c.Height - gap * 2);
+                                if (fill) g.FillRectangle(b, c.X + gap, c.Y + gap, c.Width - gap * 2, c.Height - gap * 2);
+                                if (line) g.DrawRectangle(pen, c.X + gap + lw / 2, c.Y + gap + lw / 2, c.Width - gap * 2 - lw, c.Height - gap * 2 - lw);
                             }
                     }
                     if (ShowMine)
@@ -192,14 +197,15 @@ namespace BuildAlimi
     class SkillPanelForm : OverlayForm
     {
         public HashSet<string> On = new HashSet<string>();
+        public HashSet<string> Line = new HashSet<string>(), Fill = new HashSet<string>();
         public double Tile = 55;
-        public string Status;                // 제목 옆 작은 안내 (null = 없음)
+        public string Status;               // 제목 옆 작은 안내 (null = 없음)
         public event Action Toggled;
         public event Action<int, int, double> Adjust; // 오른쪽, 아래, 칸 크기
         public event Action PickChar;                 // 화면에서 내 캐릭 짚기
         bool moveLocked = true;
 
-        const int KSkill = 0, KMove = 1, KSize = 2, KShape = 3;
+        const int KSkill = 0, KMove = 1, KSize = 2, KShape = 3, KLine = 4, KFill = 5;
         class Btn { public RectangleF R; public int Kind; public string Skill; public int Dx, Dy; public double Dt; public string Mark; }
         readonly List<Btn> btns = new List<Btn>();
         float headH;
@@ -245,9 +251,10 @@ namespace BuildAlimi
             if (e.Button != MouseButtons.Left) return;
             Btn b = Hit(e.Location);
             if (b == null) return;
-            if (b.Kind == KSkill)
+            if (b.Kind == KSkill || b.Kind == KLine || b.Kind == KFill)
             {
-                if (!On.Remove(b.Skill)) On.Add(b.Skill);
+                HashSet<string> set = b.Kind == KSkill ? On : b.Kind == KLine ? Line : Fill;
+                if (!set.Remove(b.Skill)) set.Add(b.Skill);
                 Render();
                 if (Toggled != null) Toggled();
             }
@@ -260,7 +267,8 @@ namespace BuildAlimi
             float em = MainFont.SizeInPoints * Theme.Dpi / 72f * 0.62f;
             float pad = em * 0.7f, rowH = em * 1.55f, smallPx = Math.Max(10f, em * 0.82f);
             Color ca = Theme.Gold, cb = Theme.Orange;
-            int W = (int)Math.Ceiling(em * (!moveLocked ? 11.5f : Status != null ? 10.5f : 8.2f));
+            float togW = em * 2.1f, togGap = em * 0.25f; // 줄 오른쪽 [선] [색] 체크칸
+            int W = (int)Math.Ceiling(Math.Max(em * 8.2f + togW * 2 + togGap * 2, em * (!moveLocked ? 11.5f : Status != null ? 10.5f : 0f)));
             btns.Clear();
 
             float y = pad * 0.8f;
@@ -271,7 +279,10 @@ namespace BuildAlimi
             if (Status != null) { statusY = y; y += rowH * 0.8f; }
             foreach (SkillDef s in SkillRange.All)
             {
-                btns.Add(new Btn { R = new RectangleF(pad * 0.5f, y, W - pad, rowH), Kind = KSkill, Skill = s.Name });
+                float fx = W - pad * 0.5f - togW, lx = fx - togGap - togW;
+                btns.Add(new Btn { R = new RectangleF(pad * 0.5f, y, lx - togGap - pad * 0.5f, rowH), Kind = KSkill, Skill = s.Name });
+                btns.Add(new Btn { R = new RectangleF(lx, y, togW, rowH), Kind = KLine, Skill = s.Name, Mark = "선" });
+                btns.Add(new Btn { R = new RectangleF(fx, y, togW, rowH), Kind = KFill, Skill = s.Name, Mark = "색" });
                 y += rowH;
             }
             float bs = rowH * 0.82f, bgap = em * 0.2f;
@@ -323,6 +334,20 @@ namespace BuildAlimi
                     Color txt = Theme.Mix(TextColor, Color.White, 0.25f), dim = Color.FromArgb(150, 155, 170);
                     foreach (Btn btn in btns)
                     {
+                        if (btn.Kind == KLine || btn.Kind == KFill)
+                        {
+                            SkillDef ts = SkillRange.Find(btn.Skill);
+                            bool skillOn = On.Contains(ts.Name), chk = (btn.Kind == KLine ? Line : Fill).Contains(ts.Name);
+                            float ss2 = em * 0.75f, bx2 = btn.R.X, by2 = btn.R.Y + (rowH - ss2) / 2;
+                            int al = skillOn ? 230 : 120;
+                            using (var p = new Pen(Color.FromArgb(al, 200, 205, 215), Math.Max(1.2f, ss2 * 0.12f))) g.DrawRectangle(p, bx2, by2, ss2, ss2);
+                            if (chk)
+                                using (var p = new Pen(Color.FromArgb(al, ts.Color), Math.Max(1.8f, ss2 * 0.18f)) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+                                    g.DrawLines(p, new[] { new PointF(bx2 + ss2 * 0.2f, by2 + ss2 * 0.52f), new PointF(bx2 + ss2 * 0.42f, by2 + ss2 * 0.75f), new PointF(bx2 + ss2 * 0.82f, by2 + ss2 * 0.25f) });
+                            float lx2 = bx2 + ss2 + em * 0.2f;
+                            Label(g, btn.Mark, fSmall, smallPx, new RectangleF(lx2, btn.R.Y + (rowH - smallPx * 1.15f) / 2, btn.R.Right - lx2 + em, rowH), skillOn && chk ? txt : dim, sf);
+                            continue;
+                        }
                         if (btn.Kind != KSkill) continue;
                         SkillDef s = SkillRange.Find(btn.Skill);
                         bool on = On.Contains(s.Name);
@@ -342,7 +367,7 @@ namespace BuildAlimi
                             Label(g, names[i], fSmall, smallPx, new RectangleF(pad, adjRows[i] + (rowH - smallPx * 1.15f) / 2, W, rowH), lc, sf);
                         foreach (Btn btn in btns)
                         {
-                            if (btn.Kind == KSkill) continue;
+                            if (btn.Kind == KSkill || btn.Kind == KLine || btn.Kind == KFill) continue;
                             using (var b = new SolidBrush(Color.FromArgb(70, 0, 0, 0))) Theme.FillRound(g, btn.R, bs * 0.2f, b);
                             using (var p = new Pen(Theme.A(ca, 200), 1.2f)) Theme.StrokeRound(g, btn.R, bs * 0.2f, p);
                             float mw = g.MeasureString(btn.Mark, fSmall, 100, sf).Width;
