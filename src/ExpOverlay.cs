@@ -12,6 +12,7 @@ namespace BuildAlimi
         public ExpTracker T;
         public HuntSession S;
         public bool HasRegion;
+        public string KeyStart = "F1", KeyEnd = "F2"; // 사냥 시작·종료 단축키 이름
         static readonly Color CA = Theme.Hex(0x3DDC97), CB = Theme.Hex(0x38D6FF);
 
         public ExpOverlayForm()
@@ -65,13 +66,13 @@ namespace BuildAlimi
             float mainEm = em;
             if (!HasRegion) { main = "경험치 위치를 설정하세요"; mainEm = em * 0.72f; active = false; }
             else if (active) main = "+" + ExpOcr.Korean(t.Gained);
-            else { main = "F1 사냥 시작"; mainEm = em * 0.8f; }
+            else { main = KeyStart + " 사냥 시작"; mainEm = em * 0.8f; }
             string rate = null;
             if (active) { long ph = t.PerHour; rate = ph >= 0 ? "시간당 " + ExpOcr.Korean(ph) : "계산 중…"; }
             string stageLine = StageText(S, t);
             string cur = t.Current >= 0 ? "현재 " + ExpOcr.Korean(t.Current) : (HasRegion ? "경험치 읽는 중…" : "");
-            if (!t.Hunting && t.Finished) cur = "F1 새로 시작" + (cur.Length > 0 ? "  ·  " + cur : "");
-            else if (t.Hunting) cur = "F2 종료" + (cur.Length > 0 ? "  ·  " + cur : "");
+            if (!t.Hunting && t.Finished) cur = KeyStart + " 새로 시작" + (cur.Length > 0 ? "  ·  " + cur : "");
+            else if (t.Hunting) cur = KeyEnd + " 종료" + (cur.Length > 0 ? "  ·  " + cur : "");
 
             using (var sf = new StringFormat(StringFormat.GenericTypographic))
             using (var measureBmp = new Bitmap(1, 1))

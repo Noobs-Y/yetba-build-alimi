@@ -238,6 +238,9 @@ namespace BuildAlimi
         bool hotkeyOk = true;
         readonly List<string[]> recentHunts = new List<string[]>(); // {날짜, 시간, 획득}
         const int HotStart = 1, HotEnd = 2;
+        Keys keyStart = HuntKeys.DefaultStart, keyEnd = HuntKeys.DefaultEnd;
+        int keyPick; Keys pickStart; // 단축키 바꾸는 중: 1 = 시작 키 기다림, 2 = 종료 키 기다림
+        readonly FxButton hotkeyBtn = new FxButton();
         readonly HuntSession session = new HuntSession(); // 굴별·바퀴별 기록
         readonly FxButton statsBtn = new FxButton();
         StatsForm statsForm;
@@ -389,13 +392,71 @@ namespace BuildAlimi
             base.OnHandleCreated(e);
             try { int v = 2; Native.DwmSetWindowAttribute(Handle, 33, ref v, 4); } catch { }   // 둥근 모서리 (Win11)
             try { int v = 1; Native.DwmSetWindowAttribute(Handle, 20, ref v, 4); } catch { }   // 다크 모드
-            // 사냥 시작 F1 / 종료 F2 (게임 창이 앞에 있어도 동작)
-            if (SnapDir == null)
+            RegisterHuntKeys();
+        }
+
+        // 사냥 시작·종료 단축키 등록 (게임 창이 앞에 있어도 동작)
+        void RegisterHuntKeys()
+        {
+            UpdateKeyTexts();
+            if (SnapDir != null || !IsHandleCreated) return;
+            Native.UnregisterHotKey(Handle, HotStart); Native.UnregisterHotKey(Handle, HotEnd);
+            bool a = Native.RegisterHotKey(Handle, HotStart, HuntKeys.Mods(keyStart), HuntKeys.Vk(keyStart));
+            bool b = Native.RegisterHotKey(Handle, HotEnd, HuntKeys.Mods(keyEnd), HuntKeys.Vk(keyEnd));
+            hotkeyOk = a && b;
+            Invalidate();
+        }
+
+        void UpdateKeyTexts()
+        {
+            huntStartBtn.Text = "사냥 시작  " + HuntKeys.Name(keyStart);
+            huntEndBtn.Text = "사냥 종료  " + HuntKeys.Name(keyEnd);
+            huntStartBtn.Invalidate(); huntEndBtn.Invalidate();
+            expOv.KeyStart = HuntKeys.Name(keyStart); expOv.KeyEnd = HuntKeys.Name(keyEnd);
+            if (expOv.Visible) expOv.Render();
+        }
+
+        // 단축키 변경: 버튼 누른 뒤 시작 키 → 종료 키 순서로 누름 (Esc 취소)
+        void BeginKeyPick()
+        {
+            if (keyPick != 0) { CancelKeyPick(); return; }
+            if (IsHandleCreated) { Native.UnregisterHotKey(Handle, HotStart); Native.UnregisterHotKey(Handle, HotEnd); }
+            keyPick = 1;
+            hotkeyBtn.Text = "취소";
+            Activate(); Focus();
+            Invalidate();
+        }
+
+        void CancelKeyPick()
+        {
+            if (keyPick == 0) return;
+            keyPick = 0;
+            hotkeyBtn.Text = "단축키 변경";
+            RegisterHuntKeys();
+        }
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (keyPick != 0)
             {
-                bool a = Native.RegisterHotKey(Handle, HotStart, 0x4000, 0x70);
-                bool b = Native.RegisterHotKey(Handle, HotEnd, 0x4000, 0x71);
-                hotkeyOk = a && b;
+                if ((keyData & Keys.KeyCode) == Keys.Escape) { CancelKeyPick(); return true; }
+                if (!HuntKeys.Usable(keyData)) return true;
+                if (keyPick == 1) { pickStart = keyData; keyPick = 2; Invalidate(); return true; }
+                if (keyData == pickStart) return true; // 시작과 같은 키는 안 됨
+                keyStart = pickStart; keyEnd = keyData;
+                keyPick = 0;
+                hotkeyBtn.Text = "단축키 변경";
+                RegisterHuntKeys();
+                SaveSettings();
+                return true;
             }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        protected override void OnDeactivate(EventArgs e)
+        {
+            base.OnDeactivate(e);
+            CancelKeyPick();
         }
 
         protected override void WndProc(ref Message m)
@@ -533,6 +594,10 @@ namespace BuildAlimi
             huntEndBtn.Text = "사냥 종료  F2"; huntEndBtn.Icon = "■";
             huntEndBtn.Bounds = Sc(930, 316, 130, 44);
             huntEndBtn.Click += delegate { EndHunt(); };
+            hotkeyBtn.Text = "단축키 변경";
+            hotkeyBtn.Bounds = Sc(980, 364, 80, 24);
+            hotkeyBtn.Click += delegate { BeginKeyPick(); };
+            Controls.Add(hotkeyBtn);
             expRegionBtn.Text = "경험치 위치설정"; expRegionBtn.Icon = "◎";
             expRegionBtn.Bounds = Sc(792, 396, 268, 36);
             expRegionBtn.Click += delegate { SelectRegion(true); };
@@ -1214,7 +1279,7 @@ namespace BuildAlimi
 
             string foot;
             if (active && t.Start >= 0) foot = "시작 " + ExpOcr.Korean(t.Start) + "  →  " + ((t.Finished ? t.EndValue : t.Current) >= 0 ? ExpOcr.Korean(t.Finished ? t.EndValue : t.Current) : "?");
-            else if (t.Current >= 0) foot = "현재 " + ExpOcr.Korean(t.Current) + "  ·  F1을 누르면 기록 시작";
+            else if (t.Current >= 0) foot = "현재 " + ExpOcr.Korean(t.Current) + "  ·  " + HuntKeys.Name(keyStart) + " 누르면 기록 시작";
             else foot = expRegion.IsEmpty ? "아래에서 경험치 위치를 먼저 설정하세요" : "경험치 읽는 중…";
             if (active)
                 Theme.DrawText(g, t.StartTime.ToString("HH:mm") + " 시작" + (t.Finished ? " ~ " + t.EndTime.ToString("HH:mm") : ""), Theme.F(8f, FontStyle.Regular), Theme.Dim,
@@ -1228,8 +1293,12 @@ namespace BuildAlimi
             else Theme.DrawText(g, foot, Theme.F(8f, FontStyle.Regular), Theme.Dim, Sc(804, 254, 244, 40), StringAlignment.Near, StringAlignment.Center);
 
             // 단축키 안내
-            Theme.DrawText(g, hotkeyOk ? "게임 중에도 F1 = 시작, F2 = 종료" : "⚠ F1·F2를 다른 프로그램이 쓰는 중 — 버튼을 눌러주세요",
-                Theme.F(8f, hotkeyOk ? FontStyle.Regular : FontStyle.Bold), hotkeyOk ? Theme.Dim : Theme.Bad, Sc(792, 364, 268, 24), StringAlignment.Center, StringAlignment.Center);
+            string hk; Color hc; FontStyle hs = FontStyle.Bold;
+            if (keyPick == 1) { hk = "▶ 사냥 시작에 쓸 키를 누르세요 (Esc 취소)"; hc = Theme.Gold; }
+            else if (keyPick == 2) { hk = "■ 이제 사냥 종료 키 (시작 " + HuntKeys.Name(pickStart) + ")"; hc = Theme.Gold; }
+            else if (hotkeyOk) { hk = "게임 중에도 " + HuntKeys.Name(keyStart) + " 시작 · " + HuntKeys.Name(keyEnd) + " 종료"; hc = Theme.Dim; hs = FontStyle.Regular; }
+            else { hk = "⚠ 다른 프로그램이 쓰는 키 — 바꿔주세요"; hc = Theme.Bad; }
+            Theme.DrawText(g, hk, Theme.F(8f, hs), hc, Sc(792, 364, 184, 24), StringAlignment.Near, StringAlignment.Center);
 
             // 읽은 값
             string rd = expRegion.IsEmpty ? "—" : expLastRead >= 0 ? ExpOcr.Korean(expLastRead) + "   (" + expLastRead.ToString("#,0") + ")" : expLastRead == -1 ? "못 읽음 — 위치를 다시 잡아보세요" : "읽는 중…";
@@ -1526,6 +1595,10 @@ namespace BuildAlimi
             expOv.Bounds = new Rectangle(cfg.GetInt("ExpX", overlay.Left), cfg.GetInt("ExpY", overlay.Top + Theme.S(170)), Math.Max(Theme.S(180), cfg.GetInt("ExpW", Theme.S(300))), 60);
             EnsureOnScreen(expOv);
             tExpShow.Checked = cfg.Get("ShowExp", "1") == "1";
+            keyStart = HuntKeys.Parse(cfg.Get("HuntKeyStart", ""), HuntKeys.DefaultStart);
+            keyEnd = HuntKeys.Parse(cfg.Get("HuntKeyEnd", ""), HuntKeys.DefaultEnd);
+            if (keyEnd == keyStart) { keyStart = HuntKeys.DefaultStart; keyEnd = HuntKeys.DefaultEnd; }
+            UpdateKeyTexts();
             picShow = cfg.Get("PicShow", "1") == "1";
             picDot = cfg.Get("PicDot", "1") == "1";
             pic.Side = Math.Max(0, Math.Min(2, cfg.GetInt("PicSide", 0)));
@@ -1597,6 +1670,7 @@ namespace BuildAlimi
             cfg.Set("ExpRegionW", expRegion.Width); cfg.Set("ExpRegionH", expRegion.Height);
             cfg.Set("ExpX", expOv.Left); cfg.Set("ExpY", expOv.Top); cfg.Set("ExpW", expOv.Width);
             cfg.Set("ShowExp", tExpShow.Checked ? "1" : "0");
+            cfg.Set("HuntKeyStart", (int)keyStart); cfg.Set("HuntKeyEnd", (int)keyEnd);
             cfg.Set("PicShow", picShow ? "1" : "0");
             cfg.Set("PicDot", picDot ? "1" : "0");
             cfg.Set("TodoShow", todoShow ? "1" : "0");
