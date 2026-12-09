@@ -156,7 +156,7 @@ namespace BuildAlimi
             bool show = Mode == ModeShow && def != null && def.Has(Stage);
 
             string badge = def != null ? def.Ground + " · " + def.Name : "빌드알리미";
-            string stageTxt = show ? StageCode.Label(Stage) + "굴" : "";
+            string stageTxt = show ? StageCode.Title(Stage) : "";
             string main;
             float mainEm = em;
             if (show) main = def.Get(Stage);
@@ -167,7 +167,7 @@ namespace BuildAlimi
             if (show && ShowNext)
             {
                 int ns = def.NextStage(Stage);
-                next = ns >= 0 ? StageCode.Label(ns) + "굴  " + def.Get(ns) : "마지막 굴!";
+                next = ns >= 0 ? StageCode.Title(ns) + "  " + def.Get(ns) : "마지막 굴!";
             }
 
             using (var sf = new StringFormat(StringFormat.GenericTypographic))

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -130,13 +130,13 @@ namespace BuildAlimi
             if (l != null && !l.Done) { l.End = now; l.ExpEnd = exp; }
         }
 
-        public static string StageName(int stage) { return stage >= 0 ? StageCode.Label(stage) + "굴" : "이동·기타"; }
+        public static string StageName(int stage) { return stage >= 0 ? StageCode.Title(stage) : "이동·기타"; }
 
         // "9굴" → 9,  "5-9굴" → 5009,  그 외 -1
         public static int ParseStageName(string s)
         {
             Match m = Regex.Match(s ?? "", @"^(?:(\d{1,2})-)?(\d{1,3})굴$");
-            if (!m.Success) return -1;
+            if (!m.Success) return Regex.IsMatch(s ?? "", @"^[가-힣]") && s != "이동·기타" ? StageCode.NameCode(s) : -1; // 이름 맵 (레이드)
             return StageCode.Make(m.Groups[1].Success ? int.Parse(m.Groups[1].Value) : 0, int.Parse(m.Groups[2].Value));
         }
 
@@ -171,7 +171,7 @@ namespace BuildAlimi
                 DateTime e = open ? now : l.End;
                 var r = new LapRow { No = l.No, Seconds = Math.Max(0, (e - l.Start).TotalSeconds), Gain = Gain(l.ExpStart, open ? curExp : l.ExpEnd) };
                 var notes = new List<string>();
-                if (l.FromMiddle) notes.Add(StageCode.Label(l.FirstStage) + "굴부터");
+                if (l.FromMiddle) notes.Add(StageCode.Title(l.FirstStage) + "부터");
                 if (!l.Done) notes.Add(finished ? "도는 중 종료" : "진행 중");
                 r.Note = string.Join(" · ", notes.ToArray());
                 list.Add(r);

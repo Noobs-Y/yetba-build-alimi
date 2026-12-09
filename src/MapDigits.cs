@@ -337,6 +337,28 @@ namespace BuildAlimi
             return best <= MaxDist && margin >= MinMargin ? bc : '?';
         }
 
+        // 끝에 숫자가 없는 맵 이름(해골왕의방 등)의 글자 수를 폭으로 어림. 끝이 숫자 같으면 -1
+        //   한 글자 간격 ≈ 글자 높이 × 1.09, 마지막 글자 폭 ≈ 높이 → (오른쪽 끝 - 왼쪽 끝) / 간격 + 0.08
+        public static int NameOnlyChars(Bitmap src)
+        {
+            LoadTemplates();
+            if (src == null) return -1;
+            List<Glyph> gs = Glyphs(src);
+            if (gs.Count < 2) return -1;
+            float rowH = 0; foreach (Glyph g in gs) rowH = Math.Max(rowH, g.R.Height);
+            if (rowH < 5) return -1;
+            int i = gs.Count - 1;
+            while (i >= 1 && gs[i].R.X - gs[i - 1].R.Right > rowH * 1.2f) i--;
+            float d, mg;
+            char c = Classify(gs[i], out d, out mg);
+            if (c != '?') return -1;
+            if (d <= MaxDist && gs[i].HRatio > 0.8f && gs[i].Aspect < 0.8f) return -1; // 숫자인지 애매함
+            // 왼쪽 끝도 멀리 떨어진 조각은 뺌
+            int j = 0;
+            while (j < i && gs[j + 1].R.X - gs[j].R.Right > rowH * 1.2f) j++;
+            return (int)Math.Round((gs[i].R.Right - gs[j].R.X) / (rowH * 1.09f) + 0.08f);
+        }
+
         // 맵 이름 끝 숫자 읽기. 못 읽으면 null
         public static MapDigitsResult Read(Bitmap src)
         {

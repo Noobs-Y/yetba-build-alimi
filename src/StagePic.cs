@@ -48,7 +48,7 @@ namespace BuildAlimi
                 var names = new List<string>();
                 string lb = StageCode.Label(stage);
                 names.Add(lb); names.Add(lb + "굴");
-                if (stage >= 1000 && plainToo) { string x = StageCode.X(stage).ToString(); names.Add(x); names.Add(x + "굴"); }
+                if (stage >= 1000 && !StageCode.IsNamed(stage) && plainToo) { string x = StageCode.X(stage).ToString(); names.Add(x); names.Add(x + "굴"); }
                 string[] dirs = { GroundDir(ground), Root };
                 foreach (string d in dirs)
                 {

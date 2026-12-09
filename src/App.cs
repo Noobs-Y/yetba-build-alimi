@@ -215,23 +215,54 @@ namespace BuildAlimi
         static readonly System.Globalization.CultureInfo Ko = new System.Globalization.CultureInfo("ko-KR");
 
         const int W0 = 1096, H0 = 668, TitleH = 62;
-        static readonly Rectangle CardBuild = new Rectangle(20, 74, 400, 170);
-        static readonly Rectangle CardMap = new Rectangle(20, 256, 400, 184);
-        static readonly Rectangle CardOut = new Rectangle(20, 452, 400, 196);
-        static readonly Rectangle CardSteps = new Rectangle(436, 74, 324, 466);
-        static readonly Rectangle CardVoice = new Rectangle(436, 552, 324, 96);
+        // ── 화면 구성: 왼쪽 메뉴 + 오른쪽 내용 (대시보드 / 기능별 화면) ──
+        const int SideW = 196, CX = SideW + 20, CR = W0 - 20;
+        const string PDash = "대시보드", PBuild = "빌드", PHunt = "사냥 기록", POut = "출력창", PRecog = "화면 인식", PVoice = "알림";
+        static readonly string[] Pages = { PDash, PBuild, PHunt, POut, PRecog, PVoice };
+        static readonly string[] PageIcons = { "◉", "☰", "▶", "▣", "◎", "♪" };
+        string page = PDash;
+        readonly Dictionary<Control, string> pageOf = new Dictionary<Control, string>();
+        int sideHover = -1;
+        // 대시보드
+        static readonly Rectangle DStage = new Rectangle(CX, 78, 270, 112);
+        static readonly Rectangle DBuild = new Rectangle(CX + 282, 78, 270, 112);
+        static readonly Rectangle DHuntS = new Rectangle(CX + 564, 78, CR - CX - 564, 112);
+        static readonly Rectangle DSteps = new Rectangle(CX, 202, 552, 446);
+        static readonly Rectangle DHunt = new Rectangle(CX + 564, 202, CR - CX - 564, 446);
+        // 빌드
+        static readonly Rectangle BPick = new Rectangle(CX, 104, 380, 544);
+        static readonly Rectangle BSteps = new Rectangle(CX + 396, 104, CR - CX - 396, 544);
+        // 사냥 기록
+        static readonly Rectangle HKeys = new Rectangle(CX, 104, 420, 132);
+        static readonly Rectangle HOv = new Rectangle(CX, 248, 420, 104);
+        static readonly Rectangle HList = new Rectangle(CX + 436, 104, CR - CX - 436, 544);
+        // 출력창
+        static readonly Rectangle OLook = new Rectangle(CX, 104, 432, 150);
+        static readonly Rectangle OShow = new Rectangle(CX, 266, 432, 214);
+        static readonly Rectangle OPic = new Rectangle(CX + 444, 104, CR - CX - 444, 172);
+        static readonly Rectangle OSkill = new Rectangle(CX + 444, 288, CR - CX - 444, 160);
+        static readonly Rectangle OTodo = new Rectangle(CX + 444, 460, CR - CX - 444, 112);
+        // 화면 인식
+        static readonly Rectangle RMap = new Rectangle(CX, 104, CR - CX, 236);
+        static readonly Rectangle RProf = new Rectangle(CX, 352, CR - CX, 296);
+        const int RX = CX + 452;
+        // 알림
+        static readonly Rectangle VCard = new Rectangle(CX, 104, 432, 150);
+        readonly ToggleSwitch tPicShow = new ToggleSwitch(), tPicDot = new ToggleSwitch(), tSkill = new ToggleSwitch(), tTodo = new ToggleSwitch();
+        readonly FxSlider skillPct = new FxSlider { Minimum = 30, Maximum = 150, LabelWidth = 70 };
+        readonly FxButton statsBtn2 = new FxButton();
+        Image exMap, exProf; // 화면 인식 예시 그림
         readonly ToggleSwitch tVoice = new ToggleSwitch();
         readonly ToggleSwitch tSaveFail = new ToggleSwitch();
         readonly FxSlider volSlider = new FxSlider();
         readonly FxButton voiceTestBtn = new FxButton();
 
         // 사냥 기록
-        static readonly Rectangle CardHunt = new Rectangle(776, 74, 300, 574);
         readonly ExpOverlayForm expOv = new ExpOverlayForm();
         readonly ExpTracker tracker = new ExpTracker();
         readonly FxButton huntStartBtn = new FxButton(), huntEndBtn = new FxButton(), expRegionBtn = new FxButton();
         readonly ToggleSwitch tExpShow = new ToggleSwitch();
-        readonly PreviewBox expPreview = new PreviewBox { Placeholder = "경험치 위치 미설정" };
+        readonly PreviewBox expPreview = new PreviewBox { Placeholder = "아직 설정 안 됨 — 왼쪽 예시처럼 잡아주세요" };
         Rectangle expRegion = Rectangle.Empty;
         readonly object expLock = new object();
         long expLastRead = -2;
@@ -251,7 +282,6 @@ namespace BuildAlimi
         readonly ClockForm clock = new ClockForm(); // 출력창 왼쪽 위 큰 시계
         // 숙제 체크리스트
         readonly TodoForm todo = new TodoForm();
-        readonly FxButton todoBtn = new FxButton();
         TodoList todoList;
         DateTime todoStamp;
         bool todoShow = true;
@@ -259,7 +289,6 @@ namespace BuildAlimi
         // 스킬 범위 (내 캐릭 주변 칸)
         readonly SkillGridForm skillGrid = new SkillGridForm();
         readonly SkillPanelForm skillPanel = new SkillPanelForm();
-        readonly FxButton skillBtn = new FxButton();
         bool skillShow;
         // 내 캐릭 따라가기 (저장한 캐릭 모양을 화면에서 찾음)
         Point skillCoord = new Point(-1, -1); // 마지막으로 읽은 내 좌표 (스킬 범위용, 0.1초마다)
@@ -286,6 +315,7 @@ namespace BuildAlimi
         bool loading;
 
         int shownStage = -1, candStage = -2, candCount = 0;
+        bool manualStage;   // 빌드 화면에서 줄을 눌러 직접 고른 굴: 이 빌드의 굴을 읽을 때까지 유지
         string ocrText = "";
         int lastRead = -1;
         string lastCorrectedFrom; // 보정 전 숫자 (보정 안 했으면 null)
@@ -310,7 +340,7 @@ namespace BuildAlimi
             LoadSettings();
 
             saveTimer.Tick += delegate { saveTimer.Stop(); SaveSettings(); };
-            overlay.LocationChanged += delegate { DelaySave(); Invalidate(Sc(CardMap), false); };
+            overlay.LocationChanged += delegate { DelaySave(); if (page == PRecog) Invalidate(false); };
             overlay.SizeChanged += delegate { DelaySave(); PlacePic(); };
             overlay.LocationChanged += delegate { PlacePic(); };
             overlay.VisibleChanged += delegate { UpdatePic(); UpdateClock(); };
@@ -332,6 +362,7 @@ namespace BuildAlimi
                 skillOffX += dx; skillOffY += dy;
                 skillGrid.Pct = Math.Max(30, Math.Min(150, skillGrid.Pct + dt));
                 skillPanel.Pct = skillGrid.Pct;
+                skillPct.Value = (int)Math.Round(skillGrid.Pct);
                 skillGrid.Place();
                 skillPanel.Render();
                 DelaySave();
@@ -341,7 +372,7 @@ namespace BuildAlimi
             clockTimer.Tick += delegate
             {
                 Invalidate(Sc(0, 0, W0, TitleH));
-                if (tracker.Hunting) Invalidate(Sc(CardHunt), false);
+                if (tracker.Hunting && page == PDash) Invalidate(false);
                 TodoTick();
             };
             clockTimer.Start();
@@ -471,6 +502,38 @@ namespace BuildAlimi
             base.WndProc(ref m);
         }
 
+        // 컨트롤을 한 화면에 놓기 (그 화면일 때만 보임)
+        void Put(Control c, string pg, int x, int y, int w, int h)
+        {
+            c.Bounds = Sc(x, y, w, h);
+            pageOf[c] = pg;
+            c.Visible = pg == page;
+            Controls.Add(c);
+        }
+
+        void ShowPage(string pg)
+        {
+            if (pg == page) return;
+            CancelKeyPick();
+            page = pg;
+            SuspendLayout();
+            foreach (KeyValuePair<Control, string> kv in pageOf) kv.Key.Visible = kv.Value == page;
+            foreach (BuildCard c in cards) c.Visible = page == PBuild;
+            ResumeLayout();
+            Invalidate();
+            DelaySave();
+        }
+
+        static Image LoadRes(string name)
+        {
+            try
+            {
+                using (Stream s = typeof(MainForm).Assembly.GetManifestResourceStream(name))
+                    return s != null ? new Bitmap(s) : null;
+            }
+            catch { return null; }
+        }
+
         void BuildUi()
         {
             btnMin.Bounds = Sc(W0 - 92, 14, 36, 32);
@@ -478,135 +541,145 @@ namespace BuildAlimi
             btnMin.Click += delegate { WindowState = FormWindowState.Minimized; };
             btnClose.Click += delegate { Close(); };
             Controls.Add(btnMin); Controls.Add(btnClose);
+            exMap = LoadRes("ex_map.png");
+            exProf = LoadRes("ex_profile.png");
 
-            editBtn.Text = "빌드 목록 편집"; editBtn.Icon = "✎";
-            editBtn.Bounds = Sc(W0 - 330, 15, 128, 30);
-            editBtn.Click += delegate { OpenBuildFile(); };
-            Controls.Add(editBtn);
+            // ── 대시보드 ──
+            int hbw = (DHunt.Width - 40) / 2;
+            huntStartBtn.Icon = "▶"; huntStartBtn.Primary = true;
+            huntStartBtn.Click += delegate { StartHunt(); };
+            Put(huntStartBtn, PDash, DHunt.X + 16, DHunt.Y + 196, hbw, 44);
+            huntEndBtn.Icon = "■";
+            huntEndBtn.Click += delegate { EndHunt(); };
+            Put(huntEndBtn, PDash, DHunt.X + 24 + hbw, DHunt.Y + 196, hbw, 44);
+            statsBtn.Text = "통계 · 굴별"; statsBtn.Icon = "▤";
+            statsBtn.Click += delegate { ShowStats(); };
+            Put(statsBtn, PDash, DHunt.Right - 128, DHunt.Y + 262, 112, 24);
 
-            todoBtn.Text = "숙제 체크"; todoBtn.Icon = "☑";
-            todoBtn.Bounds = Sc(W0 - 466, 15, 128, 30);
-            todoBtn.Click += delegate { todoShow = !todoShow; UpdateTodo(); SaveSettings(); };
-            Controls.Add(todoBtn);
-
-            skillBtn.Text = "스킬 범위"; skillBtn.Icon = "▦";
-            skillBtn.Bounds = Sc(W0 - 602, 15, 128, 30);
-            skillBtn.Click += delegate { skillShow = !skillShow; UpdateSkill(); SaveSettings(); };
-            Controls.Add(skillBtn);
-
-            groundBtn.Bounds = Sc(236, 82, 168, 30);
+            // ── 빌드 ──
             groundBtn.Click += delegate { ShowGroundMenu(); };
-            Controls.Add(groundBtn);
+            Put(groundBtn, PBuild, BPick.X + 16, BPick.Y + 48, 200, 32);
             groundMenu.Renderer = new ToolStripProfessionalRenderer(new DarkMenuColors());
             groundMenu.ShowImageMargin = false;
             groundMenu.ShowCheckMargin = true;
             groundMenu.Font = Theme.F(10f, FontStyle.Bold);
+            editBtn.Text = "빌드 목록 편집"; editBtn.Icon = "✎";
+            editBtn.Click += delegate { OpenBuildFile(); };
+            Put(editBtn, PBuild, BPick.X + 224, BPick.Y + 48, 140, 32);
+            Put(stepList, PBuild, BSteps.X + 16, BSteps.Y + 48, BSteps.Width - 32, BSteps.Height - 60);
+            stepList.StagePicked += PickStage;
 
-            regionBtn.Text = "맵 이름 위치설정"; regionBtn.Icon = "◎"; regionBtn.Primary = true;
-            regionBtn.Bounds = Sc(36, 292, 176, 40);
-            regionBtn.Click += delegate { SelectRegion(); };
-            Controls.Add(regionBtn);
+            // ── 사냥 기록 ──
+            hotkeyBtn.Text = "단축키 변경";
+            hotkeyBtn.Click += delegate { BeginKeyPick(); };
+            Put(hotkeyBtn, PHunt, HKeys.Right - 136, HKeys.Y + 84, 120, 32);
+            tExpShow.Text = "사냥 기록창 표시 (게임 화면 위)";
+            tExpShow.CheckedChanged += delegate { expOv.Visible = tExpShow.Checked; SaveSettings(); };
+            Put(tExpShow, PHunt, HOv.X + 16, HOv.Y + 48, 380, 24);
+            statsBtn2.Text = "통계 · 굴별"; statsBtn2.Icon = "▤";
+            statsBtn2.Click += delegate { ShowStats(); };
+            Put(statsBtn2, PHunt, HList.Right - 128, HList.Y + 14, 112, 26);
 
-            preview.Bounds = Sc(36, 342, 368, 54);
-            Controls.Add(preview);
-
-            tSaveFail.Text = "실패 화면 저장";
-            tSaveFail.Bounds = Sc(262, 265, 142, 24);
-            tSaveFail.CheckedChanged += delegate { SaveSettings(); };
-            Controls.Add(tSaveFail);
-
+            // ── 출력창 ──
+            int ox = OLook.X + 16, oy = OLook.Y + 48;
             fontBtn.Text = "글꼴 · 크기"; fontBtn.Icon = "Aa";
-            fontBtn.Bounds = Sc(36, 488, 118, 38);
             fontBtn.Click += delegate
             {
                 using (FontDialog fd = new FontDialog { Font = overlay.MainFont, ShowEffects = false, MinSize = 8, MaxSize = 72 })
                     if (fd.ShowDialog(this) == DialogResult.OK) { overlay.MainFont = fd.Font; overlay.Render(); SyncExp(); SaveSettings(); }
             };
+            Put(fontBtn, POut, ox, oy, 128, 38);
             colorBtn.Text = "글자 색"; colorBtn.HasSwatch = true;
-            colorBtn.Bounds = Sc(161, 488, 118, 38);
             colorBtn.Click += delegate
             {
                 using (ColorDialog cd = new ColorDialog { Color = overlay.TextColor, FullOpen = true })
                     if (cd.ShowDialog(this) == DialogResult.OK) { overlay.TextColor = cd.Color; colorBtn.Swatch = cd.Color; colorBtn.Invalidate(); overlay.Render(); SyncExp(); SaveSettings(); }
             };
+            Put(colorBtn, POut, ox + 136, oy, 128, 38);
             bgBtn.Text = "배경 색"; bgBtn.HasSwatch = true;
-            bgBtn.Bounds = Sc(286, 488, 118, 38);
             bgBtn.Click += delegate
             {
                 using (ColorDialog cd = new ColorDialog { Color = overlay.BgColor, FullOpen = true })
                     if (cd.ShowDialog(this) == DialogResult.OK) { overlay.BgColor = cd.Color; bgBtn.Swatch = cd.Color; bgBtn.Invalidate(); overlay.Render(); SyncExp(); SaveSettings(); }
             };
-            Controls.Add(fontBtn); Controls.Add(colorBtn); Controls.Add(bgBtn);
-
+            Put(bgBtn, POut, ox + 272, oy, 128, 38);
             slider.Text = "배경 불투명도";
-            slider.Bounds = Sc(36, 534, 368, 28);
             slider.ValueChanged += delegate { overlay.BgAlpha = slider.Value; overlay.Render(); SyncExp(); DelaySave(); };
-            Controls.Add(slider);
+            Put(slider, POut, ox, oy + 52, 400, 28);
 
-            tShow.Text = "출력창 표시"; tShow.Bounds = Sc(36, 568, 180, 24);
-            tNext.Text = "다음 굴 표시"; tNext.Bounds = Sc(224, 568, 180, 24);
-            tClock.Text = "현재 시각 표시"; tClock.Bounds = Sc(36, 594, 180, 24);
-            tLock.Text = "출력창 고정 (클릭 통과)"; tLock.Bounds = Sc(224, 594, 190, 24);
+            tShow.Text = "출력창 표시";
+            tNext.Text = "다음 굴 표시";
+            tClock.Text = "현재 시각 표시";
+            tLock.Text = "출력창 고정 (클릭 통과)";
+            tCapture.Text = "캡처·녹화에 출력창 보이기";
             tShow.CheckedChanged += delegate { overlay.Visible = tShow.Checked; SaveSettings(); };
             tNext.CheckedChanged += delegate { overlay.ShowNext = tNext.Checked; overlay.Render(); SyncExp(); SaveSettings(); };
             tClock.CheckedChanged += delegate { UpdateClock(); SaveSettings(); };
             tLock.CheckedChanged += delegate { overlay.Locked = tLock.Checked; SyncExp(); SaveSettings(); };
-            Controls.Add(tShow); Controls.Add(tNext); Controls.Add(tClock); Controls.Add(tLock);
+            tCapture.CheckedChanged += delegate { overlay.CaptureVisible = tCapture.Checked; SyncExp(); SaveSettings(); Invalidate(false); };
+            ToggleSwitch[] shows = { tShow, tNext, tClock, tLock, tCapture };
+            for (int i = 0; i < shows.Length; i++) Put(shows[i], POut, OShow.X + 16, OShow.Y + 48 + i * 32, 400, 24);
 
-            tCapture.Text = "캡처·녹화에 출력창 보이기"; tCapture.Bounds = Sc(36, 620, 368, 24);
-            tCapture.CheckedChanged += delegate { overlay.CaptureVisible = tCapture.Checked; SyncExp(); SaveSettings(); Invalidate(Sc(CardMap), false); };
-            Controls.Add(tCapture);
-
-            picBtn.Text = "굴 그림  ▾"; picBtn.Icon = "▣";
-            picBtn.Bounds = Sc(284, 461, 120, 26);
+            int px = OPic.X + 16, pw = OPic.Width - 32;
+            picBtn.Text = "굴 그림 위치 · 크기  ▾"; picBtn.Icon = "▣";
             picBtn.Click += delegate { ShowPicMenu(); };
-            Controls.Add(picBtn);
+            Put(picBtn, POut, px, OPic.Y + 48, pw, 38);
             picMenu.Renderer = new ToolStripProfessionalRenderer(new DarkMenuColors());
             picMenu.ShowImageMargin = false;
             picMenu.ShowCheckMargin = true;
             picMenu.Font = Theme.F(9.5f, FontStyle.Bold);
+            tPicShow.Text = "굴 그림 보이기";
+            tPicShow.CheckedChanged += delegate { picShow = tPicShow.Checked; UpdatePic(); SaveSettings(); };
+            Put(tPicShow, POut, px, OPic.Y + 96, 300, 24);
+            tPicDot.Text = "굴 그림에 내 위치 점";
+            tPicDot.CheckedChanged += delegate { picDot = tPicDot.Checked; if (!picDot) { pic.Dot = null; pic.Redraw(); } SaveSettings(); };
+            Put(tPicDot, POut, px, OPic.Y + 128, 300, 24);
 
-            stepList.Bounds = Sc(448, 116, 300, 412);
+            tSkill.Text = "스킬 범위 칸 보이기";
+            tSkill.CheckedChanged += delegate { skillShow = tSkill.Checked; UpdateSkill(); SaveSettings(); };
+            Put(tSkill, POut, px, OSkill.Y + 48, 300, 24);
+            skillPct.Text = "칸 크기";
+            skillPct.ValueChanged += delegate
+            {
+                if (Math.Abs(skillGrid.Pct - skillPct.Value) < 0.5) return;
+                skillGrid.Pct = skillPct.Value; skillPanel.Pct = skillGrid.Pct;
+                skillGrid.Place(); skillPanel.Render(); DelaySave();
+            };
+            Put(skillPct, POut, px, OSkill.Y + 84, pw, 28);
 
-            // 음성 알림
+            tTodo.Text = "숙제 체크리스트 보이기";
+            tTodo.CheckedChanged += delegate { todoShow = tTodo.Checked; UpdateTodo(); SaveSettings(); };
+            Put(tTodo, POut, px, OTodo.Y + 48, 300, 24);
+
+            // ── 화면 인식 ──
+            int rw = CR - RX - 16;
+            regionBtn.Text = "맵 이름 위치설정"; regionBtn.Icon = "◎"; regionBtn.Primary = true;
+            regionBtn.Click += delegate { SelectRegion(); };
+            Put(regionBtn, PRecog, RX, RMap.Y + 48, 190, 38);
+            Put(preview, PRecog, RX, RMap.Y + 98, rw, 54);
+            tSaveFail.Text = "실패 화면 저장";
+            tSaveFail.CheckedChanged += delegate { SaveSettings(); };
+            Put(tSaveFail, PRecog, RX, RMap.Y + 196, 200, 24);
+            expRegionBtn.Text = "신수 ~ 좌표 위치설정"; expRegionBtn.Icon = "◎"; expRegionBtn.Primary = true;
+            expRegionBtn.Click += delegate { SelectRegion(true); };
+            Put(expRegionBtn, PRecog, RX, RProf.Y + 48, 190, 38);
+            Put(expPreview, PRecog, RX, RProf.Y + 98, rw, 120);
+
+            // ── 알림 ──
+            tVoice.Text = "음성 알림 (굴이 바뀌면 빌드를 읽어 줘요)";
+            tVoice.CheckedChanged += delegate { if (!tVoice.Checked) Voice.Stop(); SaveSettings(); };
+            Put(tVoice, PVoice, VCard.X + 16, VCard.Y + 48, 400, 24);
+            volSlider.Text = "볼륨"; volSlider.LabelWidth = 50;
+            volSlider.ValueChanged += delegate { Voice.Volume = volSlider.Value; DelaySave(); };
+            Put(volSlider, PVoice, VCard.X + 16, VCard.Y + 86, 300, 28);
             voiceTestBtn.Text = "듣기"; voiceTestBtn.Icon = "▶";
-            voiceTestBtn.Bounds = Sc(654, 560, 90, 28);
             voiceTestBtn.Click += delegate
             {
                 string t = null;
                 if (curBuild != null) t = curBuild.Get(shownStage) ?? curBuild.Get(curBuild.Min);
                 Voice.Speak(t ?? "력 분혼경천");
             };
-            tVoice.Text = "음성 알림"; tVoice.Bounds = Sc(452, 604, 120, 24);
-            tVoice.CheckedChanged += delegate { if (!tVoice.Checked) Voice.Stop(); SaveSettings(); };
-            volSlider.Text = "볼륨"; volSlider.LabelWidth = 36;
-            volSlider.Bounds = Sc(580, 602, 164, 28);
-            volSlider.ValueChanged += delegate { Voice.Volume = volSlider.Value; DelaySave(); };
-            Controls.Add(voiceTestBtn); Controls.Add(tVoice); Controls.Add(volSlider);
-            Controls.Add(stepList);
-
-            // 사냥 기록
-            tExpShow.Text = "기록창 표시"; tExpShow.Bounds = Sc(944, 83, 120, 24);
-            tExpShow.CheckedChanged += delegate { expOv.Visible = tExpShow.Checked; SaveSettings(); };
-            huntStartBtn.Text = "사냥 시작  F1"; huntStartBtn.Icon = "▶"; huntStartBtn.Primary = true;
-            huntStartBtn.Bounds = Sc(792, 316, 130, 44);
-            huntStartBtn.Click += delegate { StartHunt(); };
-            huntEndBtn.Text = "사냥 종료  F2"; huntEndBtn.Icon = "■";
-            huntEndBtn.Bounds = Sc(930, 316, 130, 44);
-            huntEndBtn.Click += delegate { EndHunt(); };
-            hotkeyBtn.Text = "단축키 변경";
-            hotkeyBtn.Bounds = Sc(980, 364, 80, 24);
-            hotkeyBtn.Click += delegate { BeginKeyPick(); };
-            Controls.Add(hotkeyBtn);
-            expRegionBtn.Text = "경험치 위치설정"; expRegionBtn.Icon = "◎";
-            expRegionBtn.Bounds = Sc(792, 396, 268, 36);
-            expRegionBtn.Click += delegate { SelectRegion(true); };
-            expPreview.Bounds = Sc(792, 440, 268, 40);
-            statsBtn.Text = "통계 · 굴별"; statsBtn.Icon = "▤";
-            statsBtn.Bounds = Sc(948, 513, 112, 24);
-            statsBtn.Click += delegate { ShowStats(); };
-            Controls.Add(statsBtn);
-            Controls.Add(tExpShow); Controls.Add(huntStartBtn); Controls.Add(huntEndBtn); Controls.Add(expRegionBtn); Controls.Add(expPreview);
+            Put(voiceTestBtn, PVoice, VCard.Right - 106, VCard.Y + 86, 90, 28);
         }
 
         // 사냥 기록 창은 빌드 출력창과 같은 글꼴·색·배경·고정·캡처 설정을 씀
@@ -729,7 +802,7 @@ namespace BuildAlimi
         void UpdateTodo()
         {
             if (!IsHandleCreated) return;
-            todoBtn.Primary = todoShow; todoBtn.Invalidate();
+            tTodo.Checked = todoShow;
             if (todoShow && !todo.Visible) todo.Show();
             else if (!todoShow && todo.Visible) todo.Hide();
         }
@@ -738,7 +811,7 @@ namespace BuildAlimi
         void UpdateSkill()
         {
             if (!IsHandleCreated) return;
-            skillBtn.Primary = skillShow; skillBtn.Invalidate();
+            tSkill.Checked = skillShow;
             if (skillShow)
             {
                 // 맵 크기를 아는 곳(굴 그림이 있는 굴)에서만 칸을 그림: 모르면 엉뚱한 곳에 그려짐
@@ -784,7 +857,7 @@ namespace BuildAlimi
         void UpdateSkillStatus()
         {
             string st = null;
-            if (expRegion.IsEmpty) st = "경험치 영역(프로필 창) 지정 필요";
+            if (expRegion.IsEmpty) st = "신수 ~ 좌표(프로필 창) 지정 필요";
             else if (skillCoordFails >= 20) st = "좌표를 못 읽음 (프로필 창)";
             else if (!skillPosOk) st = "굴 그림 없는 맵이라 칸 숨김";
             if (st == skillPanel.Status) return;
@@ -966,14 +1039,6 @@ namespace BuildAlimi
         {
             picMenu.Items.Clear();
             Padding pd = new Padding(0, Theme.S(3), 0, Theme.S(3));
-            var show = new ToolStripMenuItem("굴 그림 보이기") { Checked = picShow, ForeColor = picShow ? Theme.Gold : Theme.Text, Padding = pd };
-            show.Click += delegate { picShow = !picShow; UpdatePic(); SaveSettings(); };
-            picMenu.Items.Add(show);
-            var dot = new ToolStripMenuItem("내 위치 표시 (프로필 창 좌표)") { Checked = picDot, ForeColor = picDot ? Theme.Gold : Theme.Text, Padding = pd };
-            dot.Click += delegate { picDot = !picDot; if (!picDot) { pic.Dot = null; pic.Redraw(); } SaveSettings(); };
-            picMenu.Items.Add(dot);
-            picMenu.Items.Add(new ToolStripSeparator());
-
             var side = new ToolStripMenuItem("위치") { ForeColor = Theme.Text, Padding = pd };
             for (int i = 0; i < StagePicForm.SideNames.Length; i++)
             {
@@ -1019,13 +1084,13 @@ namespace BuildAlimi
             {
                 string p = StagePics.Find(g, shownStage, PicPlainToo);
                 string lb = StageCode.Label(shownStage);
-                info = p != null ? lb + "굴 그림: " + Path.GetFileName(p) : lb + "굴 그림 없음 → " + lb + ".png 로 넣기";
+                info = p != null ? StageCode.Title(shownStage) + " 그림: " + Path.GetFileName(p) : StageCode.Title(shownStage) + " 그림 없음 → " + lb + ".png 로 넣기";
             }
             picMenu.Items.Add(new ToolStripMenuItem(info) { Enabled = false, Padding = pd });
             if (picDot)
             {
                 string di;
-                if (expRegion.IsEmpty) di = "내 위치: 경험치 위치를 프로필 창 전체로 잡아야 좌표를 읽어요";
+                if (expRegion.IsEmpty) di = "내 위치: [화면 인식]에서 신수 ~ 좌표를 잡아야 좌표를 읽어요";
                 else if (lastCoord.X < 0) di = "내 위치: 좌표를 아직 못 읽음";
                 else
                 {
@@ -1082,21 +1147,20 @@ namespace BuildAlimi
             if (curGround == null) return;
 
             int n = curGround.Builds.Count;
-            int cols, rows;
-            if (n <= 2) { cols = 2; rows = 1; }
-            else { cols = n <= 4 ? 2 : 3; rows = (n + cols - 1) / cols; }
-            const int ax = 36, ay = 120, aw = 368, ah = 108, gap = 8;
+            int cols = n <= 4 ? 1 : 2, rows = (n + cols - 1) / cols;
+            int ax = BPick.X + 16, ay = BPick.Y + 94, aw = BPick.Width - 32, ah = BPick.Bottom - 16 - ay, gap = 12;
             int cw = (aw - gap * (cols - 1)) / cols;
-            int ch = (ah - gap * (rows - 1)) / rows;
+            int ch = Math.Min(116, (ah - gap * (rows - 1)) / rows);
             for (int i = 0; i < n; i++)
             {
                 BuildDef b = curGround.Builds[i];
                 BuildCard c = new BuildCard
                 {
-                    Title = b.Name, Sub = string.IsNullOrEmpty(b.Sub) ? StageCode.Label(b.Min) + "~" + StageCode.Label(b.Max) + "굴" : b.Sub, Glyph = b.Glyph,
+                    Title = b.Name, Sub = !string.IsNullOrEmpty(b.Sub) ? b.Sub : b.HasNamed ? b.Steps.Count + "곳" : StageCode.Label(b.Min) + "~" + StageCode.Title(b.Max), Glyph = b.Glyph,
                     ColA = b.A, ColB = b.B,
                     Bounds = Sc(ax + (i % cols) * (cw + gap), ay + (i / cols) * (ch + gap), cw, ch),
-                    Selected = b == curBuild
+                    Selected = b == curBuild,
+                    Visible = page == PBuild
                 };
                 c.Click += delegate
                 {
@@ -1143,20 +1207,13 @@ namespace BuildAlimi
                 g.FillRectangle(b, 0, 0, all.Width, Theme.S(260));
 
             PaintTitle(g);
-            PaintCard(g, CardBuild, "빌드 선택", null);
-            if (curGround == null)
-                Theme.DrawText(g, BuildData.LoadError ?? "빌드목록.txt에 빌드가 없습니다", Theme.F(9f, FontStyle.Regular), Theme.Bad,
-                    Sc(36, 120, 368, 108), StringAlignment.Center, StringAlignment.Center);
-            else if (BuildData.LoadError != null)
-                Theme.DrawText(g, BuildData.LoadError, Theme.F(8f, FontStyle.Regular), Theme.Bad, Sc(36, 226, 368, 16), StringAlignment.Near, StringAlignment.Center);
-            PaintCard(g, CardMap, "맵 인식", null);
-            PaintCard(g, CardOut, "출력창", null);
-            PaintCard(g, CardSteps, "빌드 순서", null);
-            PaintCard(g, CardVoice, "음성 알림", null);
-            PaintCard(g, CardHunt, "사냥 기록", null);
-            PaintMapStatus(g);
-            PaintStepsHeader(g);
-            PaintHunt(g);
+            PaintSide(g);
+            if (page == PDash) PaintDash(g);
+            else if (page == PBuild) PaintBuildPage(g);
+            else if (page == PHunt) PaintHuntPage(g);
+            else if (page == POut) PaintOutPage(g);
+            else if (page == PRecog) PaintRecog(g);
+            else if (page == PVoice) PaintVoicePage(g);
 
             using (var p = new Pen(Theme.Border, 1f)) g.DrawRectangle(p, 0, 0, all.Width - 1, all.Height - 1);
         }
@@ -1188,6 +1245,53 @@ namespace BuildAlimi
             }
         }
 
+        // ── 왼쪽 메뉴 ──
+        static Rectangle SideItem(int i) { return new Rectangle(12, 80 + i * 48, SideW - 24, 40); }
+        static Rectangle SideMapPill { get { return new Rectangle(16, H0 - 70, SideW - 32, 22); } }
+        static Rectangle SideProfPill { get { return new Rectangle(16, H0 - 40, SideW - 32, 22); } }
+
+        void PaintSide(Graphics g)
+        {
+            using (var b = new SolidBrush(Theme.A(Theme.Panel, 200))) g.FillRectangle(b, 1, Theme.S(TitleH + 1), Theme.S(SideW) - 1, ClientSize.Height - Theme.S(TitleH + 1) - 1);
+            using (var p = new Pen(Theme.Border, 1f)) g.DrawLine(p, Theme.S(SideW), Theme.S(TitleH + 1), Theme.S(SideW), ClientSize.Height);
+            for (int i = 0; i < Pages.Length; i++)
+            {
+                RectangleF r = Sc(SideItem(i));
+                bool on = Pages[i] == page;
+                if (on)
+                {
+                    using (var b = Theme.Grad(r, Theme.A(Theme.Gold, 60), Theme.A(Theme.Orange, 25), 0f)) Theme.FillRound(g, r, Theme.S(10), b);
+                    RectangleF bar = new RectangleF(r.X, r.Y + Theme.S(10), Theme.S(4), Theme.S(20));
+                    using (var b = Theme.Grad(bar, Theme.Gold, Theme.Orange, 90f)) Theme.FillRound(g, bar, Theme.S(2), b);
+                }
+                else if (i == sideHover)
+                    using (var b = new SolidBrush(Theme.A(Color.White, 10))) Theme.FillRound(g, r, Theme.S(10), b);
+                Color c = on ? Theme.Gold : Theme.Dim;
+                Theme.DrawText(g, PageIcons[i], Theme.F(11f, FontStyle.Bold), c, new RectangleF(r.X + Theme.S(14), r.Y, Theme.S(24), r.Height), StringAlignment.Center, StringAlignment.Center);
+                Theme.DrawText(g, Pages[i], Theme.F(10.5f, FontStyle.Bold), on || i == sideHover ? Theme.Text : Theme.Dim,
+                    new RectangleF(r.X + Theme.S(46), r.Y, r.Width - Theme.S(46), r.Height), StringAlignment.Near, StringAlignment.Center);
+            }
+            // 아래: 읽기 상태 (누르면 화면 인식으로)
+            string mt; Color mc;
+            if (region.IsEmpty) { mt = "맵 이름 미설정"; mc = Theme.Bad; }
+            else if (IsValid(lastRead)) { mt = "굴 번호 읽는 중"; mc = Theme.Good; }
+            else { mt = "굴 번호 대기"; mc = Theme.Dim; }
+            PaintPill(g, Sc(SideMapPill), mt, mc);
+            string et; Color ec;
+            if (expRegion.IsEmpty) { et = "신수 ~ 좌표 미설정"; ec = Theme.Bad; }
+            else if (expLastRead >= 0) { et = "프로필 읽는 중"; ec = Theme.Good; }
+            else if (expLastRead == -1) { et = "프로필 못 읽음"; ec = Theme.Bad; }
+            else { et = "프로필 읽는 중…"; ec = Theme.Dim; }
+            PaintPill(g, Sc(SideProfPill), et, ec);
+        }
+
+        // 화면 제목 (대시보드 말고)
+        void PaintHeader(Graphics g, string t, string sub)
+        {
+            Theme.DrawText(g, t, Theme.F(15f, FontStyle.Bold), Theme.Text, Sc(CX, 70, 200, 30), StringAlignment.Near, StringAlignment.Center);
+            Theme.DrawText(g, sub, Theme.F(9f, FontStyle.Regular), Theme.Dim, Sc(CX + 112, 70, 640, 30), StringAlignment.Near, StringAlignment.Center);
+        }
+
         void PaintCard(Graphics g, Rectangle r0, string title, string sub)
         {
             RectangleF r = Sc(r0);
@@ -1197,7 +1301,7 @@ namespace BuildAlimi
             RectangleF bar = new RectangleF(r.X + Theme.S(16), r.Y + Theme.S(16), Theme.S(4), Theme.S(16));
             using (var b = Theme.Grad(bar, Theme.Gold, Theme.Orange, 90f)) Theme.FillRound(g, bar, Theme.S(2), b);
             Theme.DrawText(g, title, Theme.F(10.5f, FontStyle.Bold), Theme.Text,
-                new RectangleF(bar.Right + Theme.S(8), r.Y + Theme.S(10), Theme.S(200), Theme.S(28)), StringAlignment.Near, StringAlignment.Center);
+                new RectangleF(bar.Right + Theme.S(8), r.Y + Theme.S(10), Theme.S(260), Theme.S(28)), StringAlignment.Near, StringAlignment.Center);
             if (sub != null)
                 Theme.DrawText(g, sub, Theme.F(8.5f, FontStyle.Regular), Theme.Dim,
                     new RectangleF(r.X, r.Y + Theme.S(10), r.Width - Theme.S(16), Theme.S(28)), StringAlignment.Far, StringAlignment.Center);
@@ -1212,131 +1316,357 @@ namespace BuildAlimi
             Theme.DrawText(g, text, Theme.F(8.5f, FontStyle.Bold), c, new RectangleF(r.X + Theme.S(22), r.Y, r.Width - Theme.S(26), r.Height), StringAlignment.Near, StringAlignment.Center);
         }
 
-        void PaintMapStatus(Graphics g)
+        void PaintGradPill(Graphics g, RectangleF r, string text)
         {
-            bool set = !region.IsEmpty;
-            PaintPill(g, Sc(224, 292, 180, 20), set ? "위치 설정됨" : "위치 미설정", set ? Theme.Good : Theme.Bad);
-            bool overlap = set && tCapture.Checked && overlay.Visible && overlay.Bounds.IntersectsWith(region);
-            string info = overlap ? "⚠ 출력창이 인식 영역과 겹침!"
-                : set ? string.Format("{0}, {1}  ·  {2}×{3}", region.X, region.Y, region.Width, region.Height) : "버튼을 눌러 영역을 지정하세요";
-            Theme.DrawText(g, info, Theme.F(8.5f, overlap ? FontStyle.Bold : FontStyle.Regular), overlap ? Theme.Bad : Theme.Dim,
-                Sc(226, 314, 180, 18), StringAlignment.Near, StringAlignment.Center);
+            using (var b = Theme.Grad(r, Theme.Gold, Theme.Orange, 0f)) Theme.FillRound(g, r, r.Height / 2, b);
+            Theme.DrawText(g, text, Theme.F(9f, FontStyle.Bold), Theme.Hex(0x1A1205), r, StringAlignment.Center, StringAlignment.Center);
+        }
 
+        void HuntStatus(out string st, out Color c)
+        {
+            ExpTracker t = tracker;
+            if (t.Hunting && t.Start < 0) { st = "시작값 읽는 중"; c = Theme.Gold; }
+            else if (t.Hunting) { st = "사냥중"; c = Theme.Bad; }
+            else if (t.Finished) { st = "종료"; c = Theme.Dim; }
+            else { st = "대기"; c = Theme.Dim; }
+        }
+
+        // ── 대시보드 ──
+        void PaintDash(Graphics g)
+        {
+            bool valid = curBuild != null && curBuild.Has(shownStage);
+
+            // 지금 위치
+            PaintCard(g, DStage, "지금 위치", null);
+            if (valid && StageCode.IsNamed(shownStage))
+            {
+                // 이름 맵 (레이드): 이름을 크게, 아래에 어떻게 정했는지
+                Theme.DrawText(g, StageCode.Title(shownStage), Theme.F(17f, FontStyle.Bold), Theme.Text, Sc(DStage.X + 18, DStage.Y + 42, DStage.Width - 36, 40), StringAlignment.Near, StringAlignment.Center);
+                Theme.DrawText(g, manualStage ? "직접 고름 · 맵을 읽으면 자동으로 바뀌어요" : "맵 이름 모양으로 읽음", Theme.F(8f, FontStyle.Regular), Theme.Dim, Sc(DStage.X + 18, DStage.Y + 80, DStage.Width - 36, 20), StringAlignment.Near, StringAlignment.Center);
+            }
+            else if (valid || (curBuild == null && shownStage >= 0))
+            {
+                Theme.DrawText(g, StageCode.Title(shownStage), Theme.F(shownStage >= 1000 ? 22f : 30f, FontStyle.Bold), Theme.Text, Sc(DStage.X + 18, DStage.Y + 42, 130, 60), StringAlignment.Near, StringAlignment.Center);
+                Theme.DrawText(g, string.IsNullOrEmpty(ocrText) ? "—" : ocrText, Theme.F(10f, FontStyle.Bold), Theme.Text, Sc(DStage.X + 140, DStage.Y + 50, 120, 22), StringAlignment.Near, StringAlignment.Center);
+                Theme.DrawText(g, ocrMethod == MapOcr.MethodDigits ? "숫자 그림으로 읽음" : "맵 이름에서 읽음", Theme.F(8f, FontStyle.Regular), Theme.Dim, Sc(DStage.X + 140, DStage.Y + 72, 120, 20), StringAlignment.Near, StringAlignment.Center);
+            }
+            else
+            {
+                Theme.DrawText(g, "—", Theme.F(26f, FontStyle.Bold), Theme.Dim, Sc(DStage.X + 18, DStage.Y + 42, 60, 60), StringAlignment.Near, StringAlignment.Center);
+                string why = region.IsEmpty ? "[화면 인식]에서\n맵 이름 위치를 잡아주세요" : curBuild == null ? "빌드를 고르면\n굴을 따라가요" : "굴에 들어가면\n여기 표시돼요";
+                Theme.DrawText(g, why, Theme.F(8.5f, FontStyle.Regular), Theme.Dim, Sc(DStage.X + 84, DStage.Y + 44, 180, 56), StringAlignment.Near, StringAlignment.Center);
+            }
+
+            // 빌드 (누르면 빌드 화면)
+            PaintCard(g, DBuild, "빌드", null);
+            if (curBuild != null)
+            {
+                RectangleF gl = Sc(DBuild.X + 18, DBuild.Y + 50, 44, 44);
+                using (var b = Theme.Grad(gl, curBuild.A, curBuild.B, 45f)) g.FillEllipse(b, gl);
+                Theme.DrawText(g, curBuild.Glyph, Theme.F(14f, FontStyle.Bold), Color.White, gl, StringAlignment.Center, StringAlignment.Center);
+                Theme.DrawText(g, curBuild.Name, Theme.F(13f, FontStyle.Bold), Theme.Text, Sc(DBuild.X + 74, DBuild.Y + 48, 186, 26), StringAlignment.Near, StringAlignment.Center);
+                Theme.DrawText(g, "사냥터 " + curBuild.Ground + (string.IsNullOrEmpty(curBuild.Sub) ? "" : " · " + curBuild.Sub), Theme.F(8f, FontStyle.Regular), Theme.Dim, Sc(DBuild.X + 74, DBuild.Y + 74, 186, 20), StringAlignment.Near, StringAlignment.Center);
+            }
+            else
+                Theme.DrawText(g, "빌드를 고르세요  →  [빌드]", Theme.F(9.5f, FontStyle.Bold), Theme.Gold, Sc(DBuild.X + 18, DBuild.Y + 44, DBuild.Width - 36, 56), StringAlignment.Near, StringAlignment.Center);
+
+            // 사냥 상태
+            string st; Color sc;
+            HuntStatus(out st, out sc);
+            PaintCard(g, DHuntS, "사냥", null);
+            PaintPill(g, Sc(DHuntS.X + 18, DHuntS.Y + 56, 110, 22), st, sc);
+            Theme.DrawText(g, ExpOverlayForm.Clock(tracker.Elapsed), Theme.F(20f, FontStyle.Bold), tracker.Hunting ? Theme.Text : Theme.Dim, Sc(DHuntS.X + 130, DHuntS.Y + 44, DHuntS.Width - 148, 44), StringAlignment.Far, StringAlignment.Center);
+            if (tracker.Hunting || tracker.Finished)
+                Theme.DrawText(g, tracker.StartTime.ToString("HH:mm") + " 시작" + (tracker.Finished ? " ~ " + tracker.EndTime.ToString("HH:mm") : ""), Theme.F(8f, FontStyle.Regular), Theme.Dim, Sc(DHuntS.X + 130, DHuntS.Y + 84, DHuntS.Width - 148, 18), StringAlignment.Far, StringAlignment.Center);
+
+            PaintNowNext(g, valid);
+            PaintDashHunt(g);
+        }
+
+        // 지금 할 것: NOW / NEXT 크게 + 그다음 굴들
+        void PaintNowNext(Graphics g, bool valid)
+        {
+            PaintCard(g, DSteps, "지금 할 것", null);
+            if (curBuild == null)
+            {
+                Theme.DrawText(g, "[빌드]에서 빌드를 고르세요", Theme.F(10f, FontStyle.Regular), Theme.Dim, Sc(DSteps.X, DSteps.Y + 40, DSteps.Width, DSteps.Height - 60), StringAlignment.Center, StringAlignment.Center);
+                return;
+            }
+            Color ca = curBuild.A, cb = curBuild.B;
+            var keys = new List<int>(curBuild.Steps.Keys);
+            int curKey = valid ? curBuild.KeyOf(shownStage) : -1;
+            int nextKey = valid ? curBuild.KeyOf(curBuild.NextStage(shownStage)) : -1;
+
+            RectangleF now = Sc(DSteps.X + 16, DSteps.Y + 48, DSteps.Width - 32, 46);
+            if (valid)
+            {
+                using (var b = Theme.Grad(now, Theme.A(ca, 110), Theme.A(cb, 60), 0f)) Theme.FillRound(g, now, Theme.S(10), b);
+                using (var b = Theme.Grad(now, ca, cb, 0f)) using (var p = new Pen(b, Theme.S(1.6f))) Theme.StrokeRound(g, now, Theme.S(10), p);
+                Theme.DrawText(g, "NOW", Theme.F(8f, FontStyle.Bold), Color.White, new RectangleF(now.X + Theme.S(14), now.Y, Theme.S(50), now.Height), StringAlignment.Near, StringAlignment.Center);
+                Theme.DrawText(g, StageCode.Title(curKey) + "   " + curBuild.Steps[curKey], Theme.F(15f, FontStyle.Bold), Color.White, new RectangleF(now.X + Theme.S(64), now.Y, now.Width - Theme.S(70), now.Height), StringAlignment.Near, StringAlignment.Center);
+            }
+            else
+            {
+                using (var p = new Pen(Theme.Border, 1f)) Theme.StrokeRound(g, now, Theme.S(10), p);
+                Theme.DrawText(g, region.IsEmpty ? "[화면 인식]에서 맵 이름 위치를 잡으면 여기 지금 굴 빌드가 나와요" : "굴에 들어가면 여기 지금 굴 빌드가 나와요",
+                    Theme.F(9.5f, FontStyle.Regular), Theme.Dim, now, StringAlignment.Center, StringAlignment.Center);
+            }
+            RectangleF nx = Sc(DSteps.X + 16, DSteps.Y + 100, DSteps.Width - 32, 36);
+            if (valid && nextKey >= 0 && curBuild.Steps.ContainsKey(nextKey))
+            {
+                using (var p = new Pen(Theme.A(ca, 160), 1f) { DashStyle = DashStyle.Dash }) Theme.StrokeRound(g, nx, Theme.S(8), p);
+                Theme.DrawText(g, "NEXT", Theme.F(8f, FontStyle.Bold), ca, new RectangleF(nx.X + Theme.S(14), nx.Y, Theme.S(50), nx.Height), StringAlignment.Near, StringAlignment.Center);
+                Theme.DrawText(g, StageCode.Title(nextKey) + "   " + curBuild.Steps[nextKey], Theme.F(11.5f, FontStyle.Bold), Theme.Text, new RectangleF(nx.X + Theme.S(64), nx.Y, nx.Width - Theme.S(70), nx.Height), StringAlignment.Near, StringAlignment.Center);
+            }
+
+            // 그다음 (NEXT 뒤로 이어서, 끝나면 처음부터)
+            Theme.DrawText(g, valid ? "그다음" : "빌드 순서", Theme.F(8.5f, FontStyle.Bold), Theme.Dim, Sc(DSteps.X + 18, DSteps.Y + 148, 120, 24), StringAlignment.Near, StringAlignment.Center);
+            int start = 0;
+            if (valid) { int ni = keys.IndexOf(nextKey >= 0 ? nextKey : curKey); start = ni >= 0 ? ni + 1 : 0; }
+            int shown = 0;
+            for (int k = 0; k < keys.Count && shown < 7; k++)
+            {
+                int key = keys[(start + k) % keys.Count];
+                if (valid && (key == curKey || key == nextKey)) continue;
+                string text = curBuild.Steps[key];
+                bool rest = text == "쉬는중";
+                RectangleF rr = Sc(DSteps.X + 16, DSteps.Y + 176 + shown * 37, DSteps.Width - 32, 33);
+                using (var b = new SolidBrush(Theme.Panel2)) Theme.FillRound(g, rr, Theme.S(8), b);
+                Theme.DrawText(g, StageCode.Title(key), Theme.F(10f, FontStyle.Bold), Theme.Dim, new RectangleF(rr.X + Theme.S(14), rr.Y, Theme.S(curBuild.HasNamed ? 150 : curBuild.Floored ? 64 : 50), rr.Height), StringAlignment.Near, StringAlignment.Center);
+                Theme.DrawText(g, text, Theme.F(10.5f, FontStyle.Bold), rest ? Theme.Dim : Theme.Text, new RectangleF(rr.X + Theme.S(curBuild.HasNamed ? 166 : curBuild.Floored ? 80 : 64), rr.Y, rr.Width - Theme.S(curBuild.HasNamed ? 180 : 90), rr.Height), StringAlignment.Near, StringAlignment.Center);
+                shown++;
+            }
+        }
+
+        void PaintDashHunt(Graphics g)
+        {
+            ExpTracker t = tracker;
+            Rectangle H = DHunt;
+            PaintCard(g, H, "사냥 기록", null);
+            bool active = t.Hunting || t.Finished;
+            Color acc = Theme.Good;
+            Theme.DrawText(g, "획득 경험치", Theme.F(8.5f, FontStyle.Regular), Theme.Dim, Sc(H.X + 18, H.Y + 48, 200, 18), StringAlignment.Near, StringAlignment.Center);
+            RectangleF gr = Sc(H.X + 18, H.Y + 66, H.Width - 36, 44);
+            string gain = active ? "+" + ExpOcr.Korean(t.Gained) : "—";
+            if (active)
+                using (var b = Theme.Grad(gr, Color.White, acc, 90f))
+                using (var sf = new StringFormat { LineAlignment = StringAlignment.Center })
+                    g.DrawString(gain, Theme.F(22f, FontStyle.Bold), b, gr, sf);
+            else Theme.DrawText(g, gain, Theme.F(22f, FontStyle.Bold), Theme.Dim, gr, StringAlignment.Near, StringAlignment.Center);
+
+            Theme.DrawText(g, "EXP/h", Theme.F(8.5f, FontStyle.Bold), Theme.Hex(0x38D6FF), Sc(H.X + 18, H.Y + 118, 60, 24), StringAlignment.Near, StringAlignment.Center);
+            long ph = t.PerHour;
+            string rate = !active ? "—" : ph >= 0 ? "시간당 " + ExpOcr.Korean(ph) : "계산 중… (10초 후)";
+            Theme.DrawText(g, rate, Theme.F(12f, FontStyle.Bold), active ? Theme.Text : Theme.Dim, Sc(H.X + 74, H.Y + 116, H.Width - 92, 28), StringAlignment.Near, StringAlignment.Center);
+
+            string foot;
+            if (active && t.Start >= 0) foot = "시작 " + ExpOcr.Korean(t.Start) + "  →  " + ((t.Finished ? t.EndValue : t.Current) >= 0 ? ExpOcr.Korean(t.Finished ? t.EndValue : t.Current) : "?");
+            else if (t.Current >= 0) foot = "현재 " + ExpOcr.Korean(t.Current) + "  ·  " + HuntKeys.Name(keyStart) + " 누르면 기록 시작";
+            else foot = expRegion.IsEmpty ? "[화면 인식]에서 신수 ~ 좌표를 먼저 잡아주세요" : "경험치 읽는 중…";
+            Theme.DrawText(g, foot, Theme.F(8f, FontStyle.Regular), expRegion.IsEmpty ? Theme.Gold : Theme.Dim, Sc(H.X + 18, H.Y + 150, H.Width - 36, 20), StringAlignment.Near, StringAlignment.Center);
+            string sl = StageLine();
+            if (sl != null) Theme.DrawText(g, sl, Theme.F(8.5f, FontStyle.Bold), Theme.Hex(0x38D6FF), Sc(H.X + 18, H.Y + 170, H.Width - 36, 20), StringAlignment.Near, StringAlignment.Center);
+
+            using (var p = new Pen(Theme.Border, 1f)) g.DrawLine(p, Theme.S(H.X + 16), Theme.S(H.Y + 254), Theme.S(H.Right - 16), Theme.S(H.Y + 254));
+            Theme.DrawText(g, "최근 기록", Theme.F(8.5f, FontStyle.Bold), Theme.Dim, Sc(H.X + 18, H.Y + 262, 120, 24), StringAlignment.Near, StringAlignment.Center);
+            PaintRecent(g, new Rectangle(H.X + 16, H.Y + 296, H.Width - 32, 0), 4, 34);
+        }
+
+        // 최근 기록 줄들 (r.Y부터 rowH 간격)
+        void PaintRecent(Graphics g, Rectangle r, int max, int rowH)
+        {
+            if (recentHunts.Count == 0)
+            {
+                Theme.DrawText(g, "아직 기록이 없어요", Theme.F(8.5f, FontStyle.Regular), Theme.Dim, Sc(r.X, r.Y, r.Width, rowH * 2), StringAlignment.Center, StringAlignment.Center);
+                return;
+            }
+            for (int i = 0; i < recentHunts.Count && i < max; i++)
+            {
+                string[] h = recentHunts[i];
+                RectangleF row = Sc(r.X, r.Y + i * rowH, r.Width, rowH - 4);
+                using (var b = new SolidBrush(Theme.Panel2)) Theme.FillRound(g, row, Theme.S(8), b);
+                Theme.DrawText(g, h[0], Theme.F(8.5f, FontStyle.Regular), Theme.Dim, new RectangleF(row.X + Theme.S(12), row.Y, Theme.S(100), row.Height), StringAlignment.Near, StringAlignment.Center);
+                Theme.DrawText(g, h[1], Theme.F(8.5f, FontStyle.Regular), Theme.Text, new RectangleF(row.X + Theme.S(112), row.Y, Theme.S(80), row.Height), StringAlignment.Near, StringAlignment.Center);
+                Theme.DrawText(g, h[2], Theme.F(9f, FontStyle.Bold), Theme.Gold, new RectangleF(row.X, row.Y, row.Width - Theme.S(12), row.Height), StringAlignment.Far, StringAlignment.Center);
+            }
+        }
+
+        // ── 빌드 ──
+        void PaintBuildPage(Graphics g)
+        {
+            PaintHeader(g, "빌드", "사냥터와 빌드를 고르고 굴별 순서를 확인해요");
+            PaintCard(g, BPick, "빌드 선택", null);
+            if (curGround == null)
+                Theme.DrawText(g, BuildData.LoadError ?? "빌드목록.txt에 빌드가 없습니다", Theme.F(9f, FontStyle.Regular), Theme.Bad,
+                    Sc(BPick.X + 16, BPick.Y + 100, BPick.Width - 32, 120), StringAlignment.Center, StringAlignment.Center);
+            else if (BuildData.LoadError != null)
+                Theme.DrawText(g, BuildData.LoadError, Theme.F(8f, FontStyle.Regular), Theme.Bad, Sc(BPick.X + 16, BPick.Bottom - 30, BPick.Width - 32, 20), StringAlignment.Near, StringAlignment.Center);
+            PaintCard(g, BSteps, "빌드 순서", null);
+            if (curBuild != null)
+            {
+                RectangleF r = Sc(BSteps.Right - 236, BSteps.Y + 14, 220, 22);
+                using (var b = Theme.Grad(r, curBuild.A, curBuild.B, 0f)) Theme.FillRound(g, r, r.Height / 2, b);
+                string t = curBuild.FullName + (curBuild.Has(shownStage) ? "  ·  " + StageCode.Title(shownStage) : "");
+                Theme.DrawText(g, t, Theme.F(8.5f, FontStyle.Bold), Color.White, r, StringAlignment.Center, StringAlignment.Center);
+            }
+        }
+
+        // ── 사냥 기록 ──
+        void PaintHuntPage(Graphics g)
+        {
+            PaintHeader(g, "사냥 기록", "경험치 기록 단축키 · 기록창 · 지난 기록");
+            PaintCard(g, HKeys, "단축키", null);
+            string hk; Color hc;
+            if (keyPick == 1) { hk = "▶ 사냥 시작에 쓸 키를 누르세요 (Esc 취소)"; hc = Theme.Gold; }
+            else if (keyPick == 2) { hk = "■ 이제 사냥 종료 키를 누르세요 (시작 " + HuntKeys.Name(pickStart) + ")"; hc = Theme.Gold; }
+            else if (hotkeyOk) { hk = "게임 중에도 눌러서 기록을 시작 · 종료해요"; hc = Theme.Dim; }
+            else { hk = "⚠ 다른 프로그램이 쓰는 키 — 바꿔주세요"; hc = Theme.Bad; }
+            Theme.DrawText(g, "시작", Theme.F(8.5f, FontStyle.Regular), Theme.Dim, Sc(HKeys.X + 18, HKeys.Y + 48, 50, 30), StringAlignment.Near, StringAlignment.Center);
+            Theme.DrawText(g, HuntKeys.Name(keyStart), Theme.F(13f, FontStyle.Bold), Theme.Text, Sc(HKeys.X + 60, HKeys.Y + 48, 120, 30), StringAlignment.Near, StringAlignment.Center);
+            Theme.DrawText(g, "종료", Theme.F(8.5f, FontStyle.Regular), Theme.Dim, Sc(HKeys.X + 190, HKeys.Y + 48, 50, 30), StringAlignment.Near, StringAlignment.Center);
+            Theme.DrawText(g, HuntKeys.Name(keyEnd), Theme.F(13f, FontStyle.Bold), Theme.Text, Sc(HKeys.X + 232, HKeys.Y + 48, 170, 30), StringAlignment.Near, StringAlignment.Center);
+            Theme.DrawText(g, hk, Theme.F(8.5f, keyPick != 0 || !hotkeyOk ? FontStyle.Bold : FontStyle.Regular), hc, Sc(HKeys.X + 18, HKeys.Y + 84, HKeys.Width - 170, 32), StringAlignment.Near, StringAlignment.Center);
+
+            PaintCard(g, HOv, "기록창", null);
+            Theme.DrawText(g, "글꼴 · 색 · 배경은 [출력창] 설정을 같이 써요", Theme.F(8.5f, FontStyle.Regular), Theme.Dim, Sc(HOv.X + 18, HOv.Y + 76, HOv.Width - 36, 20), StringAlignment.Near, StringAlignment.Center);
+
+            PaintCard(g, HList, "최근 기록", null);
+            PaintRecent(g, new Rectangle(HList.X + 16, HList.Y + 52, HList.Width - 32, 0), 12, 40);
+        }
+
+        // ── 출력창 ──
+        void PaintOutPage(Graphics g)
+        {
+            PaintHeader(g, "출력창", "게임 화면 위에 띄우는 것들 (빌드 글자 · 굴 그림 · 스킬 범위 · 숙제)");
+            PaintCard(g, OLook, "모양", null);
+            PaintCard(g, OShow, "표시", null);
+            PaintCard(g, OPic, "굴 그림", null);
+            PaintCard(g, OSkill, "스킬 범위", null);
+            Theme.DrawText(g, "스킬 고르기 · 위치 맞추기는 게임 화면의 스킬 창에서", Theme.F(8.5f, FontStyle.Regular), Theme.Dim, Sc(OSkill.X + 16, OSkill.Y + 120, OSkill.Width - 32, 22), StringAlignment.Near, StringAlignment.Center);
+            PaintCard(g, OTodo, "숙제 체크", null);
+            Theme.DrawText(g, "추가 · 수정 · 순서는 체크리스트 창에서 바로", Theme.F(8.5f, FontStyle.Regular), Theme.Dim, Sc(OTodo.X + 16, OTodo.Y + 80, OTodo.Width - 32, 22), StringAlignment.Near, StringAlignment.Center);
+        }
+
+        // ── 화면 인식 ──
+        void PaintRecog(Graphics g)
+        {
+            PaintHeader(g, "화면 인식", "게임 화면에서 글자를 읽을 곳을 한 번만 정해 주세요");
+            PaintCard(g, RMap, "굴 번호 — 맵 이름", null);
+            PaintCard(g, RProf, "신수 ~ 좌표 — 프로필 창", null);
+            using (var p = new Pen(Theme.Border, 1f))
+            {
+                g.DrawLine(p, Theme.S(RX - 20), Theme.S(RMap.Y + 48), Theme.S(RX - 20), Theme.S(RMap.Bottom - 16));
+                g.DrawLine(p, Theme.S(RX - 20), Theme.S(RProf.Y + 48), Theme.S(RX - 20), Theme.S(RProf.Bottom - 16));
+            }
+
+            // 맵 이름 예시
+            Theme.DrawText(g, "예시", Theme.F(8.5f, FontStyle.Bold), Theme.Gold, Sc(CX + 18, RMap.Y + 44, 100, 20), StringAlignment.Near, StringAlignment.Center);
+            RectangleF mi = Sc(CX + 40, RMap.Y + 76, 330, 42);
+            if (exMap != null)
+            {
+                g.InterpolationMode = InterpolationMode.NearestNeighbor;
+                g.DrawImage(exMap, mi);
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            }
+            DashBox(g, new RectangleF(mi.X + Theme.S(92), mi.Y - Theme.S(4), Theme.S(146), mi.Height + Theme.S(2)));
+            Theme.DrawText(g, "게임 화면 맨 위 맵 이름 글자를 이렇게 감싸서 드래그", Theme.F(9f, FontStyle.Bold), Theme.Text, Sc(CX + 18, RMap.Y + 132, 420, 22), StringAlignment.Near, StringAlignment.Center);
+            Theme.DrawText(g, "· 굴 번호 숫자(5-19)까지 꼭 들어가게\n· 글자 위아래로 조금만 여유", Theme.F(8.5f, FontStyle.Regular), Theme.Dim, Sc(CX + 18, RMap.Y + 156, 420, 44), StringAlignment.Near, StringAlignment.Near);
+
+            // 맵 이름 상태
+            bool set = !region.IsEmpty;
+            PaintPill(g, Sc(RX + 202, RMap.Y + 56, 150, 22), set ? "위치 설정됨" : "위치 미설정", set ? Theme.Good : Theme.Bad);
+            bool overlap = set && tCapture.Checked && overlay.Visible && overlay.Bounds.IntersectsWith(region);
+            if (overlap)
+                Theme.DrawText(g, "⚠ 출력창이 인식 영역과 겹침!", Theme.F(8.5f, FontStyle.Bold), Theme.Bad, Sc(RX + 362, RMap.Y + 56, CR - RX - 378, 22), StringAlignment.Near, StringAlignment.Center);
             bool byShape = ocrMethod == MapOcr.MethodDigits;
-            Theme.DrawText(g, byShape ? "숫자 그림" : "읽은 글자",Theme.F(8f, byShape ? FontStyle.Bold : FontStyle.Regular), byShape ? Theme.Good : Theme.Dim, Sc(36, 402, 70, 26), StringAlignment.Near, StringAlignment.Center);
-            Theme.DrawText(g, string.IsNullOrEmpty(ocrText) ? "—" : ocrText, Theme.F(9.5f, FontStyle.Bold), Theme.Text, Sc(100, 402, 200, 26), StringAlignment.Near, StringAlignment.Center);
+            Theme.DrawText(g, byShape ? "숫자 그림" : "읽은 글자", Theme.F(8f, byShape ? FontStyle.Bold : FontStyle.Regular), byShape ? Theme.Good : Theme.Dim, Sc(RX, RMap.Y + 160, 70, 26), StringAlignment.Near, StringAlignment.Center);
+            Theme.DrawText(g, string.IsNullOrEmpty(ocrText) ? "—" : ocrText, Theme.F(9.5f, FontStyle.Bold), Theme.Text, Sc(RX + 66, RMap.Y + 160, 200, 26), StringAlignment.Near, StringAlignment.Center);
+            RectangleF res = Sc(CR - 16 - 110, RMap.Y + 160, 110, 26);
             bool ok = IsValid(lastRead);
-            RectangleF res = Sc(304, 402, 100, 26);
             if (ok && lastCorrectedFrom != null)
             {
-                // 보정됨: "121→11굴"
                 using (var b = Theme.Grad(res, Theme.Hex(0x38D6FF), Theme.Hex(0x8B5CF6), 0f)) Theme.FillRound(g, res, res.Height / 2, b);
-                Theme.DrawText(g, lastCorrectedFrom + "→" + StageCode.Label(lastRead) + "굴", Theme.F(8.5f, FontStyle.Bold), Color.White, res, StringAlignment.Center, StringAlignment.Center);
+                Theme.DrawText(g, lastCorrectedFrom + "→" + StageCode.Title(lastRead), Theme.F(8.5f, FontStyle.Bold), Color.White, res, StringAlignment.Center, StringAlignment.Center);
             }
-            else if (ok)
-            {
-                using (var b = Theme.Grad(res, Theme.Gold, Theme.Orange, 0f)) Theme.FillRound(g, res, res.Height / 2, b);
-                Theme.DrawText(g, StageCode.Label(lastRead) + "굴 인식", Theme.F(9f, FontStyle.Bold), Theme.Hex(0x1A1205), res, StringAlignment.Center, StringAlignment.Center);
-            }
+            else if (ok) PaintGradPill(g, res, StageCode.Title(lastRead) + " 인식");
             else
             {
                 using (var p = new Pen(Theme.Border, 1f)) Theme.StrokeRound(g, res, res.Height / 2, p);
                 Theme.DrawText(g, set ? "대기중" : "—", Theme.F(9f, FontStyle.Bold), Theme.Dim, res, StringAlignment.Center, StringAlignment.Center);
             }
+
+            // 프로필 예시 (캐릭 이름 지움)
+            Theme.DrawText(g, "예시", Theme.F(8.5f, FontStyle.Bold), Theme.Gold, Sc(CX + 18, RProf.Y + 44, 100, 20), StringAlignment.Near, StringAlignment.Center);
+            RectangleF pi = Sc(CX + 40, RProf.Y + 72, 302, 152);
+            if (exProf != null) g.DrawImage(exProf, pi);
+            DashBox(g, new RectangleF(pi.X - Theme.S(4), pi.Y - Theme.S(4), pi.Width + Theme.S(8), pi.Height + Theme.S(8)));
+            CornerTag(g, "신수", pi.X - Theme.S(4), pi.Y - Theme.S(4));
+            CornerTag(g, "좌표", pi.Right + Theme.S(4) - Theme.S(44), pi.Bottom + Theme.S(4));
+            Theme.DrawText(g, "프로필 창의 신수부터 좌표까지 통째로 드래그", Theme.F(9f, FontStyle.Bold), Theme.Text, Sc(CX + 18, RProf.Y + 240, 420, 22), StringAlignment.Near, StringAlignment.Center);
+            Theme.DrawText(g, "여기서 경험치와 내 위치(굴 그림의 점)를 같이 읽어요", Theme.F(8.5f, FontStyle.Regular), Theme.Dim, Sc(CX + 18, RProf.Y + 262, 420, 20), StringAlignment.Near, StringAlignment.Center);
+
+            bool eset = !expRegion.IsEmpty;
+            PaintPill(g, Sc(RX + 202, RProf.Y + 56, 150, 22), eset ? "위치 설정됨" : "위치 미설정", eset ? Theme.Good : Theme.Bad);
+            string rd = !eset ? "—" : expLastRead >= 0 ? ExpOcr.Korean(expLastRead) + "   (" + expLastRead.ToString("#,0") + ")" : expLastRead == -1 ? "못 읽음 — 위치를 다시 잡아보세요" : "읽는 중…";
+            Theme.DrawText(g, "경험치", Theme.F(8f, FontStyle.Regular), Theme.Dim, Sc(RX, RProf.Y + 228, 70, 22), StringAlignment.Near, StringAlignment.Center);
+            Theme.DrawText(g, rd, Theme.F(9f, FontStyle.Bold), expLastRead == -1 ? Theme.Bad : Theme.Text, Sc(RX + 66, RProf.Y + 228, CR - RX - 82, 22), StringAlignment.Near, StringAlignment.Center);
+            Theme.DrawText(g, "좌표", Theme.F(8f, FontStyle.Regular), Theme.Dim, Sc(RX, RProf.Y + 252, 70, 22), StringAlignment.Near, StringAlignment.Center);
+            Theme.DrawText(g, eset && lastCoord.X >= 0 ? lastCoord.X + ", " + lastCoord.Y : "—", Theme.F(9f, FontStyle.Bold), Theme.Text, Sc(RX + 66, RProf.Y + 252, 300, 22), StringAlignment.Near, StringAlignment.Center);
         }
 
-        void PaintHunt(Graphics g)
+        void DashBox(Graphics g, RectangleF r)
         {
-            ExpTracker t = tracker;
-            RectangleF box = Sc(792, 116, 268, 188);
-            using (var b = new SolidBrush(Theme.Hex(0x0E1017))) Theme.FillRound(g, box, Theme.S(12), b);
-            Color acc = Theme.Good;
-            using (var p = new Pen(t.Hunting ? Theme.A(acc, 160) : Theme.Border, 1f)) Theme.StrokeRound(g, box, Theme.S(12), p);
-
-            string st; Color c;
-            if (t.Hunting && t.Start < 0) { st = "시작값 읽는 중"; c = Theme.Gold; }
-            else if (t.Hunting) { st = "사냥중"; c = Theme.Bad; }
-            else if (t.Finished) { st = "종료"; c = Theme.Dim; }
-            else { st = "대기"; c = Theme.Dim; }
-            PaintPill(g, Sc(804, 128, 118, 22), st, c);
-            Theme.DrawText(g, ExpOverlayForm.Clock(t.Elapsed), Theme.F(15f, FontStyle.Bold), t.Hunting ? Theme.Text : Theme.Dim,
-                Sc(926, 122, 122, 34), StringAlignment.Far, StringAlignment.Center);
-
-            bool active = t.Hunting || t.Finished;
-            Theme.DrawText(g, "획득 경험치", Theme.F(8.5f, FontStyle.Regular), Theme.Dim, Sc(804, 160, 120, 18), StringAlignment.Near, StringAlignment.Center);
-            RectangleF gr = Sc(804, 178, 244, 40);
-            string gain = active ? "+" + ExpOcr.Korean(t.Gained) : "—";
-            if (active)
-                using (var b = Theme.Grad(gr, Color.White, acc, 90f))
-                using (var sf = new StringFormat { LineAlignment = StringAlignment.Center })
-                    g.DrawString(gain, Theme.F(20f, FontStyle.Bold), b, gr, sf);
-            else Theme.DrawText(g, gain, Theme.F(20f, FontStyle.Bold), Theme.Dim, gr, StringAlignment.Near, StringAlignment.Center);
-
-            Theme.DrawText(g, "EXP/h", Theme.F(8.5f, FontStyle.Bold), Theme.Hex(0x38D6FF), Sc(804, 222, 60, 22), StringAlignment.Near, StringAlignment.Center);
-            long ph = t.PerHour;
-            string rate = !active ? "—" : ph >= 0 ? "시간당 " + ExpOcr.Korean(ph) : "계산 중… (10초 후)";
-            Theme.DrawText(g, rate, Theme.F(12f, FontStyle.Bold), active ? Theme.Text : Theme.Dim, Sc(856, 220, 192, 26), StringAlignment.Near, StringAlignment.Center);
-
-            string foot;
-            if (active && t.Start >= 0) foot = "시작 " + ExpOcr.Korean(t.Start) + "  →  " + ((t.Finished ? t.EndValue : t.Current) >= 0 ? ExpOcr.Korean(t.Finished ? t.EndValue : t.Current) : "?");
-            else if (t.Current >= 0) foot = "현재 " + ExpOcr.Korean(t.Current) + "  ·  " + HuntKeys.Name(keyStart) + " 누르면 기록 시작";
-            else foot = expRegion.IsEmpty ? "아래에서 경험치 위치를 먼저 설정하세요" : "경험치 읽는 중…";
-            if (active)
-                Theme.DrawText(g, t.StartTime.ToString("HH:mm") + " 시작" + (t.Finished ? " ~ " + t.EndTime.ToString("HH:mm") : ""), Theme.F(8f, FontStyle.Regular), Theme.Dim,
-                    Sc(926, 156, 122, 20), StringAlignment.Far, StringAlignment.Center);
-            string sl = StageLine();
-            if (sl != null)
-            {
-                Theme.DrawText(g, foot, Theme.F(8f, FontStyle.Regular), Theme.Dim, Sc(804, 250, 244, 20), StringAlignment.Near, StringAlignment.Center);
-                Theme.DrawText(g, sl, Theme.F(8.5f, FontStyle.Bold), Theme.Hex(0x38D6FF), Sc(804, 272, 244, 22), StringAlignment.Near, StringAlignment.Center);
-            }
-            else Theme.DrawText(g, foot, Theme.F(8f, FontStyle.Regular), Theme.Dim, Sc(804, 254, 244, 40), StringAlignment.Near, StringAlignment.Center);
-
-            // 단축키 안내
-            string hk; Color hc; FontStyle hs = FontStyle.Bold;
-            if (keyPick == 1) { hk = "▶ 사냥 시작에 쓸 키를 누르세요 (Esc 취소)"; hc = Theme.Gold; }
-            else if (keyPick == 2) { hk = "■ 이제 사냥 종료 키 (시작 " + HuntKeys.Name(pickStart) + ")"; hc = Theme.Gold; }
-            else if (hotkeyOk) { hk = "게임 중에도 " + HuntKeys.Name(keyStart) + " 시작 · " + HuntKeys.Name(keyEnd) + " 종료"; hc = Theme.Dim; hs = FontStyle.Regular; }
-            else { hk = "⚠ 다른 프로그램이 쓰는 키 — 바꿔주세요"; hc = Theme.Bad; }
-            Theme.DrawText(g, hk, Theme.F(8f, hs), hc, Sc(792, 364, 184, 24), StringAlignment.Near, StringAlignment.Center);
-
-            // 읽은 값
-            string rd = expRegion.IsEmpty ? "—" : expLastRead >= 0 ? ExpOcr.Korean(expLastRead) + "   (" + expLastRead.ToString("#,0") + ")" : expLastRead == -1 ? "못 읽음 — 위치를 다시 잡아보세요" : "읽는 중…";
-            Theme.DrawText(g, "읽은 값", Theme.F(8f, FontStyle.Regular), Theme.Dim, Sc(792, 484, 60, 22), StringAlignment.Near, StringAlignment.Center);
-            Theme.DrawText(g, rd, Theme.F(8.5f, FontStyle.Bold), expLastRead == -1 ? Theme.Bad : Theme.Text, Sc(846, 484, 214, 22), StringAlignment.Near, StringAlignment.Center);
-
-            // 최근 기록
-            using (var p = new Pen(Theme.Border, 1f)) g.DrawLine(p, Theme.S(792), Theme.S(510), Theme.S(1060), Theme.S(510));
-            Theme.DrawText(g, "최근 기록", Theme.F(8.5f, FontStyle.Bold), Theme.Dim, Sc(792, 516, 120, 22), StringAlignment.Near, StringAlignment.Center);
-            if (recentHunts.Count == 0)
-                Theme.DrawText(g, "아직 기록이 없어요", Theme.F(8.5f, FontStyle.Regular), Theme.Dim, Sc(792, 540, 268, 96), StringAlignment.Center, StringAlignment.Center);
-            for (int i = 0; i < recentHunts.Count && i < 4; i++)
-            {
-                string[] r = recentHunts[i];
-                RectangleF row = Sc(792, 540 + i * 25, 268, 23);
-                using (var b = new SolidBrush(Theme.Hex(0x0E1017))) Theme.FillRound(g, row, Theme.S(6), b);
-                Theme.DrawText(g, r[0] + "   " + r[1], Theme.F(8f, FontStyle.Regular), Theme.Dim, RectangleF.Inflate(row, -Theme.S(8), 0), StringAlignment.Near, StringAlignment.Center);
-                Theme.DrawText(g, r[2], Theme.F(8.5f, FontStyle.Bold), Theme.Good, RectangleF.Inflate(row, -Theme.S(8), 0), StringAlignment.Far, StringAlignment.Center);
-            }
+            using (var p = new Pen(Theme.Orange, Theme.S(2f)) { DashStyle = DashStyle.Dash }) g.DrawRectangle(p, r.X, r.Y, r.Width, r.Height);
         }
 
-        void PaintStepsHeader(Graphics g)
+        void CornerTag(Graphics g, string t, float x, float y)
         {
-            if (curBuild == null) return;
-            RectangleF r = Sc(548, 84, 196, 22);
-            using (var b = Theme.Grad(r, curBuild.A, curBuild.B, 0f)) Theme.FillRound(g, r, r.Height / 2, b);
-            string t = curBuild.FullName + (curBuild.Has(shownStage) ? "  ·  " + StageCode.Label(shownStage) + "굴" : "");
-            Theme.DrawText(g, t, Theme.F(8.5f, FontStyle.Bold), Color.White, r, StringAlignment.Center, StringAlignment.Center);
+            RectangleF r = new RectangleF(x, y - Theme.S(11), Theme.S(44), Theme.S(22));
+            PaintGradPill(g, r, t);
+        }
+
+        // ── 알림 ──
+        void PaintVoicePage(Graphics g)
+        {
+            PaintHeader(g, "알림", "굴이 바뀔 때 알려 주는 방법");
+            PaintCard(g, VCard, "음성 알림", null);
         }
 
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
-            if (e.Button == MouseButtons.Left && e.Y < Theme.S(TitleH))
+            if (e.Button != MouseButtons.Left) return;
+            if (e.Y < Theme.S(TitleH))
             {
                 Native.ReleaseCapture();
                 Native.SendMessage(Handle, 0xA1, (IntPtr)2, IntPtr.Zero);
+                return;
             }
+            int si = SideAt(e.Location);
+            if (si >= 0) { ShowPage(Pages[si]); return; }
+            if (Sc(SideMapPill).Contains(e.Location) || Sc(SideProfPill).Contains(e.Location)) { ShowPage(PRecog); return; }
+            if (page == PDash && Sc(DBuild).Contains(e.Location)) { ShowPage(PBuild); return; }
+        }
+
+        int SideAt(Point p)
+        {
+            for (int i = 0; i < Pages.Length; i++) if (Sc(SideItem(i)).Contains(p)) return i;
+            return -1;
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            int si = SideAt(e.Location);
+            bool hand = si >= 0 || Sc(SideMapPill).Contains(e.Location) || Sc(SideProfPill).Contains(e.Location) || (page == PDash && Sc(DBuild).Contains(e.Location));
+            Cursor = hand ? Cursors.Hand : Cursors.Default;
+            if (si != sideHover) { sideHover = si; Invalidate(Sc(0, TitleH, SideW, H0 - TitleH), false); }
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            if (sideHover != -1) { sideHover = -1; Invalidate(Sc(0, TitleH, SideW, H0 - TitleH), false); }
         }
 
         // ── 상태 갱신 ──
@@ -1372,8 +1702,8 @@ namespace BuildAlimi
             {
                 if (exp)
                 {
-                    f.Title = "경험치 위치설정";
-                    f.Hint = "프로필 창을 통째로 잡거나, 경험치 줄을 앞의 아이콘까지 포함해 드래그하세요";
+                    f.Title = "신수 ~ 좌표 위치설정";
+                    f.Hint = "프로필 창의 신수부터 좌표까지 통째로 드래그하세요";
                 }
                 if (f.ShowDialog() == DialogResult.OK)
                 {
@@ -1387,7 +1717,7 @@ namespace BuildAlimi
                     else
                     {
                         lock (regionLock) region = f.Result;
-                        shownStage = -1; candStage = -2; candCount = 0; lastRead = -1;
+                        shownStage = -1; candStage = -2; candCount = 0; lastRead = -1; manualStage = false;
                     }
                     SaveSettings();
                 }
@@ -1408,7 +1738,7 @@ namespace BuildAlimi
             {
                 expOv.Flash();
                 if (Visible && WindowState != FormWindowState.Minimized && ContainsFocus)
-                    MessageBox.Show(this, "먼저 '경험치 위치설정'으로 경험치 숫자 줄을 지정해주세요.", AppTitle);
+                    MessageBox.Show(this, "먼저 [화면 인식]에서 신수 ~ 좌표 위치를 잡아주세요.", AppTitle);
                 return;
             }
             tracker.Begin();
@@ -1416,7 +1746,7 @@ namespace BuildAlimi
                 IsValid, shownStage, tracker.Current);
             expOv.Flash();
             expOv.Render();
-            Invalidate(Sc(CardHunt), false);
+            Invalidate(false);
         }
 
         void EndHunt()
@@ -1428,7 +1758,7 @@ namespace BuildAlimi
             if (statsForm != null && !statsForm.IsDisposed) statsForm.Reload(true);
             expOv.Flash();
             expOv.Render();
-            Invalidate(Sc(CardHunt), false);
+            Invalidate(false);
         }
 
         static string HuntPath { get { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "사냥기록.txt"); } }
@@ -1524,7 +1854,7 @@ namespace BuildAlimi
             if (tracker.Hunting) session.OnExp(tracker.Current);
             if (waiting && tracker.Start >= 0) expOv.Flash(); // 시작 경험치 잡힘
             expOv.Render();
-            Invalidate(Sc(CardHunt), false);
+            Invalidate(false);
         }
 
         DateTime lastExpFailSave = DateTime.MinValue;
@@ -1601,16 +1931,21 @@ namespace BuildAlimi
             UpdateKeyTexts();
             picShow = cfg.Get("PicShow", "1") == "1";
             picDot = cfg.Get("PicDot", "1") == "1";
+            tPicShow.Checked = picShow; tPicDot.Checked = picDot;
+            string pg = cfg.Get("Page", PDash);
+            if (Array.IndexOf(Pages, pg) >= 0) ShowPage(pg);
             pic.Side = Math.Max(0, Math.Min(2, cfg.GetInt("PicSide", 0)));
             pic.SizeIndex = Math.Max(0, Math.Min(StagePicForm.Sizes.Length - 1, cfg.GetInt("PicSize", 1)));
             pic.Alpha = Math.Max(20, Math.Min(100, cfg.GetInt("PicAlpha", 100)));
             LoadTodo();
             todoShow = cfg.Get("TodoShow", "1") == "1";
+            tTodo.Checked = todoShow;
             Rectangle twa = Screen.PrimaryScreen.WorkingArea;
             todo.Bounds = new Rectangle(cfg.GetInt("TodoX", twa.Right - Theme.S(260)), cfg.GetInt("TodoY", twa.Top + Theme.S(120)), Math.Max(Theme.S(150), cfg.GetInt("TodoW", Theme.S(230))), 60);
             EnsureOnScreen(todo);
             // 스킬 범위: 기본값은 1920x1200 전체창모드에서 잰 내 캐릭 칸 (중심 893.5,448 / 한 칸 55)
             skillShow = cfg.Get("SkillShow", "0") == "1";
+            tSkill.Checked = skillShow;
             skillPanel.On = SkillRange.Parse(cfg.Get("SkillOn", ""));
             skillGrid.On = skillPanel.On;
             // 선 표시·색 채우기 (처음엔 전부 색 채우기만 = 예전 모양)
@@ -1628,6 +1963,7 @@ namespace BuildAlimi
             skillOffX = CfgDouble("SkillDX", 0); skillOffY = CfgDouble("SkillDY", 0); // (예전 SkillOX/OY는 게임 창 크기 반영 전 값이라 안 씀)
             if (Math.Abs(skillOffX) > 60 || Math.Abs(skillOffY) > 60) { skillOffX = 0; skillOffY = 0; } // 1칸 넘는 보정은 잘못 짚은 것
             skillPanel.Pct = skillGrid.Pct;
+            skillPct.Value = (int)Math.Round(skillGrid.Pct);
             skillPanel.Location = new Point(cfg.GetInt("SkillPX", ps.X + (int)(1205 * kx)), cfg.GetInt("SkillPY", ps.Y + (int)(58 * ky)));
             EnsureOnScreen(skillPanel);
             loading = false;
@@ -1672,6 +2008,7 @@ namespace BuildAlimi
             cfg.Set("ShowExp", tExpShow.Checked ? "1" : "0");
             cfg.Set("HuntKeyStart", (int)keyStart); cfg.Set("HuntKeyEnd", (int)keyEnd);
             cfg.Set("PicShow", picShow ? "1" : "0");
+            cfg.Set("Page", page);
             cfg.Set("PicDot", picDot ? "1" : "0");
             cfg.Set("TodoShow", todoShow ? "1" : "0");
             cfg.Set("TodoX", todo.Left); cfg.Set("TodoY", todo.Top); cfg.Set("TodoW", todo.Width);
@@ -1702,7 +2039,14 @@ namespace BuildAlimi
             shownStage = 6; lastRead = 6; ocrText = "흉노족5-6";
             RefreshAll();
             Application.DoEvents();
+            ShowPage(PDash);
             using (Bitmap b = new Bitmap(Width, Height)) { DrawToBitmap(b, new Rectangle(0, 0, Width, Height)); b.Save(Path.Combine(SnapDir, "main.png")); }
+            for (int i = 0; i < Pages.Length; i++)
+            {
+                ShowPage(Pages[i]); Application.DoEvents();
+                using (Bitmap b = new Bitmap(Width, Height)) { DrawToBitmap(b, new Rectangle(0, 0, Width, Height)); b.Save(Path.Combine(SnapDir, "page" + i + ".png")); }
+            }
+            ShowPage(PBuild);
             if (BuildData.Grounds.Count > 1)
             {
                 SelectGround(BuildData.Grounds[1]);
@@ -1710,6 +2054,25 @@ namespace BuildAlimi
                 Application.DoEvents();
                 using (Bitmap b = new Bitmap(Width, Height)) { DrawToBitmap(b, new Rectangle(0, 0, Width, Height)); b.Save(Path.Combine(SnapDir, "main2.png")); }
                 SelectGround(BuildData.Grounds[0]);
+            }
+            GroundDef raid = BuildData.FindGround("레이드");
+            if (raid != null)
+            {
+                SelectGround(raid);
+                curBuild = raid.Builds[0];
+                var rk = new List<int>(curBuild.Steps.Keys);
+                shownStage = rk.Count > 1 ? rk[1] : rk[0]; RefreshAll();
+                foreach (string pg in new[] { PBuild, PDash })
+                {
+                    ShowPage(pg); Application.DoEvents();
+                    using (Bitmap b = new Bitmap(Width, Height)) { DrawToBitmap(b, new Rectangle(0, 0, Width, Height)); b.Save(Path.Combine(SnapDir, "raid_" + (pg == PBuild ? "build" : "dash") + ".png")); }
+                }
+                overlay.Render(); Application.DoEvents();
+                Rectangle ob = StagePics.RealBounds(overlay);
+                using (Bitmap b = new Bitmap(ob.Width, ob.Height)) { using (Graphics g = Graphics.FromImage(b)) g.CopyFromScreen(ob.Location, Point.Empty, ob.Size); b.Save(Path.Combine(SnapDir, "raid_overlay.png")); }
+                shownStage = -1;
+                SelectGround(BuildData.Grounds[0]);
+                ShowPage(PDash);
             }
             // 굴 그림 (출력창 오른쪽 / 왼쪽 / 아래)
             {
@@ -1770,10 +2133,11 @@ namespace BuildAlimi
                         }
                     }
                 }
+                ShowPage(POut); Application.DoEvents();
                 ShowPicMenu();
-                ((ToolStripMenuItem)picMenu.Items[3]).ShowDropDown();
+                ((ToolStripMenuItem)picMenu.Items[0]).ShowDropDown();
                 for (int i = 0; i < 10; i++) { Application.DoEvents(); Thread.Sleep(40); }
-                Rectangle mr = Rectangle.Union(picMenu.Bounds, ((ToolStripMenuItem)picMenu.Items[3]).DropDown.Bounds);
+                Rectangle mr = Rectangle.Union(picMenu.Bounds, ((ToolStripMenuItem)picMenu.Items[0]).DropDown.Bounds);
                 using (Bitmap b = new Bitmap(mr.Width, mr.Height))
                 {
                     using (Graphics g = Graphics.FromImage(b)) g.CopyFromScreen(mr.Location, Point.Empty, mr.Size);
@@ -1811,8 +2175,11 @@ namespace BuildAlimi
             recentHunts.Add(new string[] { "12/06 13:20", "1:05:12", "+2억 8120만" });
             recentHunts.Add(new string[] { "12/05 22:41", "0:42:07", "+1억 9034만" });
             expOv.DebugSavePath = Path.Combine(SnapDir, "exp_hunt.png"); expOv.Render();
+            ShowPage(PDash);
             Invalidate(); Application.DoEvents();
             using (Bitmap b = new Bitmap(Width, Height)) { DrawToBitmap(b, new Rectangle(0, 0, Width, Height)); b.Save(Path.Combine(SnapDir, "main_hunt.png")); }
+            ShowPage(PHunt); Application.DoEvents();
+            using (Bitmap b = new Bitmap(Width, Height)) { DrawToBitmap(b, new Rectangle(0, 0, Width, Height)); b.Save(Path.Combine(SnapDir, "page_hunt.png")); }
             EndHunt();
             expOv.DebugSavePath = Path.Combine(SnapDir, "exp_end.png"); expOv.Render();
             // 통계 창
@@ -1947,6 +2314,12 @@ namespace BuildAlimi
             }
             // 숫자만 같은 다른 맵(흉노족 빌드인데 만리장성4) → 사냥터 밖처럼 굴 없음으로
             if (OtherMapSameNumber()) stage = -1;
+            // 이름 맵 (레이드: 천상계제이계11 · 해골왕의방 · 용왕용마의침소) → 끝 숫자 + 이름 글자 수로 맞춤
+            if (curBuild != null && curBuild.HasNamed)
+            {
+                int nm = curBuild.MatchNamed(res.Stage < 0 ? -1 : floor == 0 ? res.Stage : -2, res.NameChars);
+                if (nm >= 0) { stage = nm; res.Text = StageCode.NameOf(nm); }
+            }
             bool ok = IsValid(stage);
             if (tSaveFail.Checked && (!ok || lastCorrectedFrom != null)) SaveFailCapture(bmp, res, stage);
             preview.Ok = ok;
@@ -1954,8 +2327,10 @@ namespace BuildAlimi
             ocrText = res.Text;
             ocrMethod = res.Method;
             lastRead = stage;
-            Invalidate(Sc(CardMap), false);
+            Invalidate(false);
 
+            // 직접 고른 굴은 이 빌드의 굴을 읽기 전까지 그대로 둠
+            if (manualStage) { if (!ok) { candStage = -2; candCount = 0; return; } manualStage = false; }
             // 같은 값이 2번 연속 나와야 바꿈 (오인식 방지)
             if (stage == candStage) candCount++; else { candStage = stage; candCount = 1; }
             // 지금 굴 번호의 앞자리만 읽힌 경우 (20굴인데 "2") 는 뒷자리를 빼먹은 오인식일 수 있어 더 여러 번 확인
@@ -1972,6 +2347,20 @@ namespace BuildAlimi
                     if (tVoice.Checked) Voice.Speak(curBuild.Get(shownStage));
                 }
             }
+        }
+
+        // 빌드 화면에서 줄을 눌러 굴(맵)을 직접 고름
+        void PickStage(int key)
+        {
+            if (curBuild == null || !curBuild.Steps.ContainsKey(key)) return;
+            manualStage = true;
+            candStage = -2; candCount = 0;
+            if (shownStage == key) return;
+            shownStage = key;
+            if (tracker.Hunting) session.OnStage(DateTime.Now, shownStage, tracker.Current);
+            RefreshAll();
+            overlay.Flash();
+            if (tVoice.Checked) Voice.Speak(curBuild.Get(shownStage));
         }
 
         // ── 인식 실패 화면 저장 ──

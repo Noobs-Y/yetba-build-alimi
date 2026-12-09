@@ -39,7 +39,7 @@ namespace BuildAlimi
                 return s.Laps.Count > 0 ? "완주 " + s.LapsDone + "바퀴 · 굴별 기록은 통계에서" : "굴별 기록은 통계에서";
             DateTime now = DateTime.Now;
             StageSeg g = s.Current;
-            string txt = (g.Stage >= 0 ? "지금 " + StageCode.Label(g.Stage) + "굴 " : "이동 중 ") + Short(now - g.Start);
+            string txt = (g.Stage >= 0 ? "지금 " + StageCode.Title(g.Stage) + " " : "이동 중 ") + Short(now - g.Start);
             long gain = HuntSession.Gain(g.ExpStart, t.Current);
             if (g.Stage >= 0 && gain > 0) txt += " +" + ExpOcr.Korean(gain);
             LapInfo l = s.CurrentLap;
@@ -64,7 +64,7 @@ namespace BuildAlimi
 
             string main; bool active = t.Hunting || t.Finished;
             float mainEm = em;
-            if (!HasRegion) { main = "경험치 위치를 설정하세요"; mainEm = em * 0.72f; active = false; }
+            if (!HasRegion) { main = "신수 ~ 좌표 위치를 설정하세요"; mainEm = em * 0.72f; active = false; }
             else if (active) main = "+" + ExpOcr.Korean(t.Gained);
             else { main = KeyStart + " 사냥 시작"; mainEm = em * 0.8f; }
             string rate = null;

@@ -7,12 +7,44 @@ using System.Text;
 namespace BuildAlimi
 {
     // 굴 번호 코드: "흉노족2" → 2,  "흉노족5-2" → 5002 (앞번호 × 1000 + 굴 번호)
+    // 이름 맵 (레이드처럼 굴 번호가 없는 맵): "해골왕의방=해골왕" → 코드 100000 + 순번
     public static class StageCode
     {
-        public static int Make(int floor, int x) { return x < 0 ? -1 : (floor > 0 ? floor * 1000 + x : x); }
-        public static int Floor(int code) { return code >= 1000 ? code / 1000 : 0; }
-        public static int X(int code) { return code < 0 ? -1 : code % 1000; }
-        public static string Label(int code) { return code < 0 ? "" : code >= 1000 ? (code / 1000) + "-" + (code % 1000) : code.ToString(); }
+        public const int NamedBase = 100000;
+        static readonly List<string> names = new List<string>();
+        static readonly object nameLock = new object();
+
+        public static bool IsNamed(int code) { return code >= NamedBase; }
+        public static int NameCode(string name)
+        {
+            name = (name ?? "").Trim();
+            if (name.Length == 0) return -1;
+            lock (nameLock)
+            {
+                int i = names.IndexOf(name);
+                if (i < 0) { names.Add(name); i = names.Count - 1; }
+                return NamedBase + i;
+            }
+        }
+        public static string NameOf(int code)
+        {
+            lock (nameLock) { int i = code - NamedBase; return i >= 0 && i < names.Count ? names[i] : ""; }
+        }
+
+        public static int Make(int floor, int x) { return x < 0 ? -1 : IsNamed(x) ? x : (floor > 0 ? floor * 1000 + x : x); }
+        public static int Floor(int code) { return code >= 1000 && !IsNamed(code) ? code / 1000 : 0; }
+        public static int X(int code) { return code < 0 || IsNamed(code) ? -1 : code % 1000; }
+        public static string Label(int code) { return code < 0 ? "" : IsNamed(code) ? NameOf(code) : code >= 1000 ? (code / 1000) + "-" + (code % 1000) : code.ToString(); }
+        // 화면에 보일 이름: "6굴", "5-19굴", 이름 맵은 이름 그대로
+        public static string Title(int code) { return code < 0 ? "" : IsNamed(code) ? NameOf(code) : Label(code) + "굴"; }
+
+        // 이름 맵 이름 → 끝 숫자(없으면 -1), 그 앞 글자 수
+        public static void Split(string name, out int digits, out int chars)
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(name ?? "", @"^(.*?)(\d{1,3})$");
+            if (m.Success) { digits = int.Parse(m.Groups[2].Value); chars = m.Groups[1].Value.Length; }
+            else { digits = -1; chars = (name ?? "").Length; }
+        }
     }
 
     class BuildDef
@@ -30,14 +62,32 @@ namespace BuildAlimi
         public string FullName { get { return Ground + "-" + Name; } }
 
         // 맵 코드 → 이 빌드의 키
-        public int KeyOf(int code) { return code < 0 ? -1 : Floored ? code : code % 1000; }
+        public int KeyOf(int code) { return code < 0 ? -1 : Floored || StageCode.IsNamed(code) ? code : code % 1000; }
+        public bool HasNamed { get { foreach (int k in Steps.Keys) if (StageCode.IsNamed(k)) return true; return false; } }
+        // 이름 맵 중 지금 화면과 맞는 것: 끝 숫자가 같고(없으면 둘 다 없고) 글자 수가 가장 가까운 것 (1글자 차이까지, 동점이면 못 고름)
+        public int MatchNamed(int digits, int chars)
+        {
+            int best = -1, bestDiff = 99; bool tie = false;
+            foreach (int k in Steps.Keys)
+            {
+                if (!StageCode.IsNamed(k)) continue;
+                int d, c;
+                StageCode.Split(StageCode.NameOf(k), out d, out c);
+                if (d != digits) continue;
+                int diff = chars < 0 ? (d >= 0 ? 0 : 99) : Math.Abs(c - chars);
+                if (diff > 1) continue;
+                if (diff < bestDiff) { best = k; bestDiff = diff; tie = false; }
+                else if (diff == bestDiff) tie = true;
+            }
+            return tie ? -1 : best;
+        }
         public bool Has(int code) { return code >= 0 && Steps.ContainsKey(KeyOf(code)); }
         public string Get(int code) { string s; return code >= 0 && Steps.TryGetValue(KeyOf(code), out s) ? s : null; }
         // 굴 번호(뒤 숫자)만 보고 이 빌드에 있을 수 있는지 (글자 인식 단계용)
         public bool HasX(int x)
         {
             if (x < 0) return false;
-            foreach (int k in Steps.Keys) if (k % 1000 == x) return true;
+            foreach (int k in Steps.Keys) if (!StageCode.IsNamed(k) && k % 1000 == x) return true;
             return false;
         }
         // 다음 굴 (맵 코드로). 숫자만 적은 빌드는 지금 앞번호를 그대로 붙임
@@ -45,7 +95,7 @@ namespace BuildAlimi
         {
             if (code < 0) return -1;
             int k0 = KeyOf(code);
-            foreach (int k in Steps.Keys) if (k > k0) return Floored ? k : StageCode.Make(StageCode.Floor(code), k);
+            foreach (int k in Steps.Keys) if (k > k0) return Floored || StageCode.IsNamed(k) ? k : StageCode.Make(StageCode.Floor(code), k);
             return -1;
         }
     }
@@ -310,6 +360,7 @@ namespace BuildAlimi
                 }
                 else if (key == "아이콘") cur.Glyph = val.Length > 2 ? val.Substring(0, 2) : val;
                 else if (key == "설명") cur.Sub = val;
+                else if (key.Length >= 2 && System.Text.RegularExpressions.Regex.IsMatch(key, @"^[가-힣]")) cur.Steps[StageCode.NameCode(key.Replace(" ", ""))] = val; // 이름 맵 (레이드)
             }
             // 빈 빌드 / 빈 사냥터 제거, 아이콘 기본값
             for (int i = list.Count - 1; i >= 0; i--)

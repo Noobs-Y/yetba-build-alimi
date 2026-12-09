@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -412,8 +412,21 @@ namespace BuildAlimi
     {
         BuildDef build;
         int stage = -1;
-        public StepList() { Cursor = Cursors.Default; }
+        public StepList() { Cursor = Cursors.Hand; }
         public void SetState(BuildDef b, int s) { build = b; stage = s; Invalidate(); }
+        // 줄을 누르면 그 굴(맵)로 직접 바꿈 (자동으로 못 읽을 때)
+        public event Action<int> StagePicked;
+
+        float RowH { get { return build == null || build.Steps.Count == 0 ? 0 : Math.Min(Height / (float)build.Steps.Count, Theme.S(34)); } }
+
+        protected override void OnMouseClick(MouseEventArgs e)
+        {
+            base.OnMouseClick(e);
+            if (build == null || e.Button != MouseButtons.Left || RowH <= 0) return;
+            int i = (int)(e.Y / RowH);
+            var keys = new System.Collections.Generic.List<int>(build.Steps.Keys);
+            if (i >= 0 && i < keys.Count && StagePicked != null) StagePicked(keys[i]);
+        }
 
         protected override void OnPaint(PaintEventArgs e)
         {
@@ -430,8 +443,8 @@ namespace BuildAlimi
             bool valid = build.Has(stage);
             int curKey = valid ? build.KeyOf(stage) : -1;
             int nextSt = valid ? build.KeyOf(build.NextStage(stage)) : -1;
-            float numW = build.Floored ? 58 : 44;   // "5-20굴" 은 칸이 더 넓어야 함
-            float rowH = Math.Min(Height / (float)n, Theme.S(34));
+            float numW = build.HasNamed ? 124 : build.Floored ? 58 : 44;   // "5-20굴"·"용왕용마의침소" 는 칸이 더 넓어야 함
+            float rowH = RowH;
             for (int i = 0; i < n; i++)
             {
                 int st = keys[i];
@@ -460,7 +473,7 @@ namespace BuildAlimi
                 Color numC = cur ? Color.White : (past ? Theme.A(Theme.Dim, 110) : Theme.Dim);
                 Color txtC = cur ? Color.White : past ? Theme.A(Theme.Dim, 120) : rest ? Theme.Hex(0x5E6380) : Theme.Text;
                 float fs = Math.Max(7.5f, Math.Min(10.5f, rowH / Theme.Scale * 0.42f));
-                Theme.DrawText(g, StageCode.Label(st) + "굴", Theme.F(fs, FontStyle.Bold), numC,
+                Theme.DrawText(g, StageCode.Title(st), Theme.F(fs, FontStyle.Bold), numC,
                     new RectangleF(row.X + Theme.S(10), row.Y, Theme.S(numW), row.Height), StringAlignment.Near, StringAlignment.Center);
                 Theme.DrawText(g, text, Theme.F(fs, cur ? FontStyle.Bold : FontStyle.Regular), txtC,
                     new RectangleF(row.X + Theme.S(numW + 14), row.Y, row.Width - Theme.S(numW + 66), row.Height), StringAlignment.Near, StringAlignment.Center);

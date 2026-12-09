@@ -106,6 +106,7 @@ namespace BuildAlimi
             var info = new OcrResultInfo { Method = MethodDigits };
             if (r == null)
             {
+                try { info.NameChars = MapDigits.NameOnlyChars(src); } catch { }   // 레이드 맵처럼 숫자 없는 이름 (Stage는 -1 그대로)
                 info.Text = "굴 번호 없음";
                 info.Candidates.Add(new OcrCandidate { Variant = MethodDigits, Text = "(못 읽음)" });
                 return info;
