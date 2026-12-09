@@ -103,6 +103,7 @@ namespace BuildAlimi
         public Cand Cur;                            // 지금 쓰는 후보 (없으면 점 안 찍음)
         string key;
         int maxX = -1, maxY = -1;                   // 이 맵에서 읽은 가장 큰 좌표
+        bool isFixed;                               // 맵크기 표로 정한 크기 → 읽은 좌표로 바꾸지 않음 (다른 맵 좌표가 섞여 들어가도 안전)
         Point pending = new Point(-1, -1);          // 맵 크기를 넘는 좌표는 두 번 연속 읽혀야 인정
 
         public string Status
@@ -120,7 +121,7 @@ namespace BuildAlimi
         public PointF? ToPixel(int x, int y, bool learn)
         {
             if (x < 0 || y < 0 || x > 999 || y > 999) return null;
-            if (learn && (x > maxX || y > maxY))
+            if (learn && !isFixed && (x > maxX || y > maxY))
             {
                 bool outside = Cur == null || x >= Cur.Nx || y >= Cur.Ny;
                 if (outside && pending != new Point(x, y)) { pending = new Point(x, y); return null; }
@@ -156,10 +157,17 @@ namespace BuildAlimi
             g.key = k;
             Size fix = FixedSize(k);
             if (!fix.IsEmpty && g.Map.Width > 0)
-                g.Cands.Insert(0, new Cand { Nx = fix.Width, Ny = fix.Height, Tx = g.Map.Width / (float)fix.Width, Ty = g.Map.Height / (float)fix.Height, Score = 1 });
-            Point s;
-            if (Seen().TryGetValue(k, out s)) { g.maxX = s.X; g.maxY = s.Y; }
-            g.Choose();
+            {
+                g.Cur = new Cand { Nx = fix.Width, Ny = fix.Height, Tx = g.Map.Width / (float)fix.Width, Ty = g.Map.Height / (float)fix.Height, Score = 1 };
+                g.Cands.Insert(0, g.Cur);
+                g.isFixed = true;
+            }
+            else
+            {
+                Point s;
+                if (Seen().TryGetValue(k, out s)) { g.maxX = s.X; g.maxY = s.Y; }
+                g.Choose();
+            }
             cache[k + "|" + pic.Width + "x" + pic.Height] = g;
             return g;
         }
@@ -170,6 +178,13 @@ namespace BuildAlimi
         static readonly Dictionary<string, Size> fixedDefault = new Dictionary<string, Size>(StringComparer.OrdinalIgnoreCase)
         {
             { "흉노족\\10굴", new Size(50, 50) },
+            // 천상계제이계11: 그림 타일 10×10, 타일 하나 = 2칸 (좌표 11,13 위치로 사용자 확인). 무늬로는 15×15로 잡힘
+            { "레이드\\천상계제이계11", new Size(20, 20) },
+            // 해골왕의방: 게임 화면 기둥 간격으로 잼 (그림 20px = 땅 1칸), 좌표 16,12 캐릭 위치와 맞음
+            { "레이드\\해골왕의방", new Size(45, 22) },
+            // 용왕용마의침소: 정사각형 그림이지만 실제 맵은 가로로 긴 맵을 눌러 담은 것 (물건 아이콘은 크기 그대로)
+            //   그림의 용소녀 표시(223.75, 370) = 게임 좌표 44,34 (사용자 스샷: 캐릭 44,36, 용소녀 2칸 위) → 약 120×55
+            { "레이드\\용왕용마의침소", new Size(120, 55) },
         };
         public static string FixedPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "맵크기.txt");
 
