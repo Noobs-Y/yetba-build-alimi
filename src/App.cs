@@ -62,6 +62,7 @@ namespace BuildAlimi
         [DllImport("user32.dll")] public static extern int SetWindowLong(IntPtr h, int i, int v);
         [DllImport("user32.dll")] public static extern bool ReleaseCapture();
         [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, string l);
         [DllImport("user32.dll")] public static extern IntPtr GetDC(IntPtr h);
         [DllImport("user32.dll")] public static extern int ReleaseDC(IntPtr h, IntPtr dc);
         [DllImport("gdi32.dll")] public static extern IntPtr CreateCompatibleDC(IntPtr dc);
@@ -193,7 +194,7 @@ namespace BuildAlimi
     }
 
     // ───────────────────────── 메인 창 ─────────────────────────
-    class MainForm : Form
+    partial class MainForm : Form
     {
         readonly Settings cfg = new Settings();
         readonly OverlayForm overlay = new OverlayForm();
@@ -218,8 +219,8 @@ namespace BuildAlimi
         // ── 화면 구성: 왼쪽 메뉴 + 오른쪽 내용 (대시보드 / 기능별 화면) ──
         const int SideW = 196, CX = SideW + 20, CR = W0 - 20;
         const string PDash = "대시보드", PBuild = "빌드", PHunt = "사냥 기록", POut = "출력창", PRecog = "화면 인식", PVoice = "알림";
-        static readonly string[] Pages = { PDash, PBuild, PHunt, POut, PRecog, PVoice };
-        static readonly string[] PageIcons = { "◉", "☰", "▶", "▣", "◎", "♪" };
+        static readonly string[] Pages = { PDash, PBuild, PHunt, POut, PRecog, PVoice, PYt };
+        static readonly string[] PageIcons = { "◉", "☰", "▶", "▣", "◎", "♪", "♫" };
         string page = PDash;
         readonly Dictionary<Control, string> pageOf = new Dictionary<Control, string>();
         int sideHover = -1;
@@ -424,6 +425,7 @@ namespace BuildAlimi
             try { int v = 2; Native.DwmSetWindowAttribute(Handle, 33, ref v, 4); } catch { }   // 둥근 모서리 (Win11)
             try { int v = 1; Native.DwmSetWindowAttribute(Handle, 20, ref v, 4); } catch { }   // 다크 모드
             RegisterHuntKeys();
+            RegisterYtKeys();
         }
 
         // 사냥 시작·종료 단축키 등록 (게임 창이 앞에 있어도 동작)
@@ -497,6 +499,7 @@ namespace BuildAlimi
                 int id = m.WParam.ToInt32();
                 if (id == HotStart) StartHunt();
                 else if (id == HotEnd) EndHunt();
+                else YtHotkey(id);
                 return;
             }
             base.WndProc(ref m);
@@ -680,6 +683,7 @@ namespace BuildAlimi
                 Voice.Speak(t ?? "력 분혼경천");
             };
             Put(voiceTestBtn, PVoice, VCard.Right - 106, VCard.Y + 86, 90, 28);
+            BuildExtras();
         }
 
         // 사냥 기록 창은 빌드 출력창과 같은 글꼴·색·배경·고정·캡처 설정을 씀
@@ -691,6 +695,7 @@ namespace BuildAlimi
             expOv.BgAlpha = overlay.BgAlpha;
             expOv.CaptureVisible = overlay.CaptureVisible;
             pic.CaptureVisible = overlay.CaptureVisible;
+            pet.CaptureVisible = overlay.CaptureVisible;
             pic.BgColor = overlay.BgColor;
             clock.MainFont = overlay.MainFont;
             clock.TextColor = overlay.TextColor;
@@ -744,6 +749,7 @@ namespace BuildAlimi
         {
             if (c.X < 0) { if (++coordFails >= 3 && pic.Dot.HasValue) { pic.Dot = null; pic.Redraw(); } return; }
             coordFails = 0;
+            if (c != lastCoord) PetActivity();
             // 걸어서 이어진 좌표만 맵 크기 학습에 씀 (순간이동·굴 바뀐 직후는 그림이 아직 이전 굴일 수 있음)
             bool learn = lastCoord.X >= 0 && lastCoordPic == picPath
                 && Math.Abs(c.X - lastCoord.X) <= 3 && Math.Abs(c.Y - lastCoord.Y) <= 3;
@@ -1016,7 +1022,7 @@ namespace BuildAlimi
 
         void PlaceClock()
         {
-            if (clock.Visible) clock.PlaceAbove(StagePics.RealBounds(overlay));
+            if (clock.Visible) clock.PlaceAbove(YtMiniAnchor(StagePics.RealBounds(overlay))); // 미니 플레이어가 있으면 그 위
         }
 
         void PlacePic()
@@ -1214,6 +1220,7 @@ namespace BuildAlimi
             else if (page == POut) PaintOutPage(g);
             else if (page == PRecog) PaintRecog(g);
             else if (page == PVoice) PaintVoicePage(g);
+            else if (page == PYt) PaintYtPage(g);
 
             using (var p = new Pen(Theme.Border, 1f)) g.DrawRectangle(p, 0, 0, all.Width - 1, all.Height - 1);
         }
@@ -1539,6 +1546,7 @@ namespace BuildAlimi
         {
             PaintHeader(g, "출력창", "게임 화면 위에 띄우는 것들 (빌드 글자 · 굴 그림 · 스킬 범위 · 숙제)");
             PaintCard(g, OLook, "모양", null);
+            PaintPetCard(g);
             PaintCard(g, OShow, "표시", null);
             PaintCard(g, OPic, "굴 그림", null);
             PaintCard(g, OSkill, "스킬 범위", null);
@@ -1685,6 +1693,7 @@ namespace BuildAlimi
             else overlay.Mode = OverlayForm.ModeShow;
             overlay.Render();
             UpdatePic();
+            PetSync();
             Invalidate(false);
         }
 
@@ -1850,7 +1859,9 @@ namespace BuildAlimi
             expPreview.Image = bmp;
             expLastRead = info.Value;
             bool waiting = tracker.Hunting && tracker.Start < 0;
+            long petBefore = tracker.Current;
             tracker.Feed(info.Value, info.Method == "모양");
+            PetExp(petBefore, tracker.Current);
             if (tracker.Hunting) session.OnExp(tracker.Current);
             if (waiting && tracker.Start >= 0) expOv.Flash(); // 시작 경험치 잡힘
             expOv.Render();
@@ -1966,6 +1977,7 @@ namespace BuildAlimi
             skillPct.Value = (int)Math.Round(skillGrid.Pct);
             skillPanel.Location = new Point(cfg.GetInt("SkillPX", ps.X + (int)(1205 * kx)), cfg.GetInt("SkillPY", ps.Y + (int)(58 * ky)));
             EnsureOnScreen(skillPanel);
+            LoadExtras();
             loading = false;
             SyncExp();
             RefreshAll();
@@ -2026,6 +2038,7 @@ namespace BuildAlimi
             cfg.Set("SkillPX", skillPanel.Left); cfg.Set("SkillPY", skillPanel.Top);
             cfg.Set("PicSide", pic.Side); cfg.Set("PicSize", pic.SizeIndex); cfg.Set("PicAlpha", pic.Alpha);
             if (WindowState == FormWindowState.Normal) { cfg.Set("MainX", Left); cfg.Set("MainY", Top); }
+            SaveExtras();
             cfg.Save();
         }
 
@@ -2157,6 +2170,7 @@ namespace BuildAlimi
                 overlay.Render();
             }
 
+            DebugSnapExtras();
             // 사냥 기록 화면
             overlay.Locked = true;
             expRegion = new Rectangle(250, 147, 245, 28);
@@ -2214,6 +2228,8 @@ namespace BuildAlimi
             UpdateClock();
             UpdateTodo();
             UpdateSkill();
+            InitPet();
+            if (YtTestDir != null) { BeginInvoke(new Action(YtSelfTest)); return; }
             if (SnapDir != null)
             {
                 BeginInvoke(new Action(delegate
@@ -2414,6 +2430,8 @@ namespace BuildAlimi
             todo.Close();
             skillGrid.Close();
             skillPanel.Close();
+            pet.Close();
+            CloseExtras();
             base.OnFormClosing(e);
         }
     }
@@ -2423,6 +2441,7 @@ namespace BuildAlimi
         [STAThread]
         static void Main(string[] args)
         {
+            YtEmbed.Hook(); // 유튜브 재생기(WebView2) dll을 exe 안에서 읽게
             bool created;
             using (Mutex m = new Mutex(true, "YetbaHyungnoBuildAlimi", out created))
             {
@@ -2437,6 +2456,7 @@ namespace BuildAlimi
                 if (updated) MainForm.AddedBuilds = BuildData.AddMissingDefaults(); // 화면 만들기(빌드목록 읽기) 전에
                 Updater.Cleanup();
                 if (args.Length == 2 && args[0] == "--snap") MainForm.SnapDir = args[1];
+                if (args.Length == 2 && args[0] == "--yttest") MainForm.YtTestDir = args[1];
                 if (args.Length == 2 && args[0] == "--say") // 음성 재생 테스트
                 {
                     Voice.Speak(args[1]);

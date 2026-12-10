@@ -141,6 +141,28 @@ namespace BuildAlimi
             return bestR;
         }
 
+        // 화면 전체처럼 큰 그림에서 아이콘 찾기 (영역 자동 찾기용). 직전 위치를 기억하지 않아 다른 스레드에서 써도 됨
+        //   area = src 안에서 찾을 범위. 못 찾으면 Empty
+        public static Rectangle FindIconAnywhere(Bitmap src, Rectangle area, out double score)
+        {
+            LoadIcon();
+            score = -1;
+            area.Intersect(new Rectangle(Point.Empty, src.Size));
+            if (area.Width < IconW || area.Height < IconH) return Rectangle.Empty;
+            Rectangle best = Rectangle.Empty;
+            using (Bitmap crop = src.Clone(area, PixelFormat.Format32bppArgb))
+                foreach (double sc in new double[] { 1, 0.9, 1.1, 0.8, 1.25, 0.7, 1.4, 0.6, 1.6, 0.5, 1.8, 0.45, 2, 0.4 })
+                {
+                    double f = 0.5 / sc; int w, h, bx, by;
+                    if (crop.Width * f < IconW || crop.Height * f < IconH) continue;
+                    float[,] g = GrayResized(crop, f, out w, out h);
+                    double s = Match(g, w, h, 0, w, 0, h, out bx, out by);
+                    if (s > score) { score = s; best = new Rectangle(area.X + (int)(bx / f), area.Y + (int)(by / f), (int)(IconW / f), (int)(IconH / f)); }
+                    if (score >= 0.9) break;
+                }
+            return score >= IconMinScore ? best : Rectangle.Empty;
+        }
+
         public static ExpReadInfo Read(Bitmap src)
         {
             var info = new ExpReadInfo();
