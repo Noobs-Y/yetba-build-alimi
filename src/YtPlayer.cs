@@ -72,6 +72,7 @@ namespace BuildAlimi
     //   위 막대: ⏮ ⏯ ⏭ 제목 소리만▾ ✕  /  가장자리를 끌면 크기 조절, 막대를 끌면 이동
     class YtVideoForm : Form
     {
+        static bool loaderSet;
         public event Action<string> Message;          // 페이지가 보낸 글 (ready / tick|… / state|… / error|…)
         public event Action<string> BarClick;         // prev / toggle / next / audio / close
         public event Action Moved;
@@ -181,7 +182,8 @@ setInterval(function(){ if(!ready)return; var d=player.getVideoData();
         {
             try
             {
-                CoreWebView2Environment.SetLoaderDllFolderPath(YtEmbed.LoaderDir());
+                // 프로그램이 켜진 동안 딱 한 번만 부를 수 있음 (⏹ 뒤 다시 재생하면 두 번째라 오류)
+                if (!loaderSet) { CoreWebView2Environment.SetLoaderDllFolderPath(YtEmbed.LoaderDir()); loaderSet = true; }
                 string web = Path.Combine(YtEmbed.Folder, "web");
                 Directory.CreateDirectory(web);
                 File.WriteAllText(Path.Combine(web, "player.html"), PlayerHtml, new System.Text.UTF8Encoding(false));

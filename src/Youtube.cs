@@ -687,7 +687,7 @@ namespace BuildAlimi
             }
             else if (a[0] == "fail")
             {
-                ytStatus = "재생기를 켜지 못했어요 (Microsoft Edge WebView2 런타임 필요)";
+                ytStatus = "재생기를 켜지 못했어요: " + (a.Length > 1 ? a[1] : "");
                 Invalidate(false);
             }
         }
@@ -855,7 +855,8 @@ namespace BuildAlimi
                     ShowPage(PYt); Application.DoEvents();
                     using (Bitmap b = new Bitmap(Width, Height)) { DrawToBitmap(b, new Rectangle(0, 0, Width, Height)); b.Save(Path.Combine(YtTestDir, "yt_page.png")); }
                 }
-                if (step == 27) { t.Stop(); YtStop(); L("끝"); Close(); }
+                if (step == 27) { YtStop(); YtPlay(0); L("→ 멈춤 후 바로 다시 재생"); }
+                if (step == 35) { t.Stop(); YtStop(); L("끝"); Close(); }
             };
             t.Start();
         }
