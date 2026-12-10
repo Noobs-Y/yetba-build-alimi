@@ -1,7 +1,7 @@
 ﻿# 옛바 빌드 알리미 - 배포용 빌드 스크립트
 # 사용: powershell -ExecutionPolicy Bypass -File build.ps1
 # 결과: release\옛바빌드알리미.exe (음성·기본 빌드목록 내장, 단일 파일)
-#       release\옛바빌드알리미.zip (exe + 사용법.txt + 굴그림 폴더)
+#       release\옛바빌드알리미.zip (exe + 사용법.txt + 굴그림 폴더 + 펫 폴더)
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 $fw = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319"
@@ -41,6 +41,7 @@ $out = "release\옛바빌드알리미.exe"
     "/resource:obj\voices.bin,voices.bin" "/resource:obj\buildlist.txt,buildlist.txt" "/resource:src\ex_map.png,ex_map.png" "/resource:src\ex_profile.png,ex_profile.png" `
     "/r:lib\webview2\Microsoft.Web.WebView2.Core.dll" "/r:lib\webview2\Microsoft.Web.WebView2.WinForms.dll" `
     "/resource:obj\Microsoft.Web.WebView2.Core.dll.gz,Microsoft.Web.WebView2.Core.dll.gz" "/resource:obj\Microsoft.Web.WebView2.WinForms.dll.gz,Microsoft.Web.WebView2.WinForms.dll.gz" "/resource:obj\WebView2Loader.dll.gz,WebView2Loader.dll.gz" `
+    "/resource:펫\평소.png,pet0.png" "/resource:펫\웃음.png,pet1.png" "/resource:펫\잠.png,pet2.png" "/resource:펫\놀람.png,pet3.png" `
     src\Ocr.cs src\Theme.cs src\BuildData.cs src\Voice.cs src\Overlay.cs src\MapDigits.cs src\ExpOcr.cs src\HuntLog.cs src\ExpOverlay.cs src\StatsForm.cs src\StagePic.cs src\Updater.cs src\Version.cs src\Todo.cs src\Clock.cs src\TodoForm.cs src\SkillRange.cs src\HuntKeys.cs src\AutoFind.cs src\Arrange.cs src\Pet.cs src\YtPlayer.cs src\Youtube.cs src\App.cs
 if ($LASTEXITCODE -ne 0) { throw "컴파일 실패" }
 # 갓 만든 exe를 백신이 잠깐 잡고 있으면 압축이 실패함 → 풀릴 때까지 최대 15초 기다림
@@ -50,7 +51,7 @@ for ($i = 0; $i -lt 30; $i++) {
 
 $zip = "release\옛바빌드알리미.zip"
 if (Test-Path $zip) { Remove-Item $zip }
-Compress-Archive -Path $out, "사용법.txt", "굴그림" -DestinationPath $zip   # 굴그림\사냥터\N굴.png 같이 배포
+Compress-Archive -Path $out, "사용법.txt", "굴그림", "펫" -DestinationPath $zip   # 굴그림\사냥터\N굴.png, 펫 그림 4장 같이 배포 (펫은 첫 배포 zip에만, 업데이트엔 안 넣음)
 # 자동 업데이트용 (GitHub 릴리스에 올릴 파일: 이름이 영어여야 함)
 Copy-Item $out "release\YetbaBuildAlimi.exe" -Force
 Copy-Item $zip "release\YetbaBuildAlimi.zip" -Force   # GitHub은 한글 파일 이름을 default.zip으로 바꿔서 영어 이름으로도 만듦
