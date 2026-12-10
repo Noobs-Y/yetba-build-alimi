@@ -11,7 +11,7 @@ using System.Windows.Forms;
 namespace BuildAlimi
 {
     // 출력창 펫: 출력창 오른쪽 위에 내 캐릭 상반신이 서 있음 (항상 클릭 통과)
-    //   그림은 exe 옆 "펫" 폴더의 평소·웃음·잠·놀람.png (게임 그림이라 배포 파일엔 넣지 않음)
+    //   그림은 exe 옆 "펫" 폴더의 평소·웃음·잠·놀람.png (기본 그림 4장은 exe 안에도 들어 있어 폴더가 없으면 풀어 둠)
     //   평소: 가끔 "느에엥" / 경험치 오르면 웃음 + "+12,345" / 오래 쉬면 잠 / 보스방이면 놀람
     //   왼쪽에 굴 팻말 (바뀌면 흔들림), 처음 켜질 때 출력창 뒤에서 쑤욱 올라와 "퐁!"
     class PetForm : OverlayForm
@@ -44,6 +44,24 @@ namespace BuildAlimi
         }
 
         public static string FolderPath { get { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, Dir); } }
+
+        // "펫" 폴더가 아예 없으면 exe 안에 든 기본 그림 4장을 풀어 둠 (업데이트로 받은 사람도 바로 나오게).
+        // 폴더가 있으면 손대지 않음 → 직접 바꾼 그림은 그대로
+        public static void SeedDefault()
+        {
+            try
+            {
+                string dir = FolderPath;
+                if (Directory.Exists(dir)) return;
+                var asm = typeof(PetForm).Assembly;
+                if (asm.GetManifestResourceStream("pet0.png") == null) return;
+                Directory.CreateDirectory(dir);
+                for (int i = 0; i < 4; i++)
+                    using (Stream s = asm.GetManifestResourceStream("pet" + i + ".png"))
+                    using (FileStream f = File.Create(Path.Combine(dir, Names[i] + ".png"))) s.CopyTo(f);
+            }
+            catch { }
+        }
 
         // 그림 4장 읽기. 하나라도 없으면 false (펫 안 보임)
         public bool LoadImages()
@@ -382,6 +400,7 @@ namespace BuildAlimi
 
         void InitPet()
         {
+            PetForm.SeedDefault();
             pet.LoadImages();
             UpdatePet();
         }
