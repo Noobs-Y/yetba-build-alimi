@@ -884,11 +884,22 @@ namespace BuildAlimi
             if (!nameCharTally.TryGetValue(curGround.Name, out t))
             {
                 t = new int[16];
-                int saved = cfg.GetInt("NameChars_" + curGround.Name, 0);
-                if (saved > 0 && saved < 16) t[saved] = 30; // 전에 확인한 값은 30번 본 것으로 시작
+                // 전에 확인한 값은 30번 본 것으로 시작 — 단 지금과 같은 맵 이름 칸에서 배운 값일 때만
+                //   (칸 위치·크기가 바뀌면 글자 폭 어림이 달라져 옛 값이 맞는 굴까지 "다른 맵"으로 버리게 됨)
+                int saved = cfg.Get("NameCharsAt", "") == RegionKey() ? cfg.GetInt("NameChars_" + curGround.Name, 0) : 0;
+                if (saved > 0 && saved < 16) t[saved] = 30;
                 nameCharTally[curGround.Name] = t;
             }
             if (t[lastNameChars] < 100000) t[lastNameChars]++;
+        }
+
+        string RegionKey() { Rectangle r; lock (regionLock) r = region; return r.X + "," + r.Y + "," + r.Width + "," + r.Height; }
+
+        // 맵 이름 칸이 바뀌면 배운 글자 수를 버리고 새로 배움
+        void ResetNameChars()
+        {
+            nameCharTally.Clear();
+            lastNameChars = -1;
         }
 
         // 지금 맵 이름 글자 수가 이 사냥터 이름 길이와 다르면 true (확실할 때만: 5번 넘게 본 값 기준)
@@ -1726,6 +1737,7 @@ namespace BuildAlimi
                     else
                     {
                         lock (regionLock) region = f.Result;
+                        ResetNameChars();
                         shownStage = -1; candStage = -2; candCount = 0; lastRead = -1; manualStage = false;
                     }
                     SaveSettings();
@@ -2030,6 +2042,12 @@ namespace BuildAlimi
             cfg.Set("SkillLine", SkillRange.Join(skillPanel.Line));
             cfg.Set("SkillFill", SkillRange.Join(skillPanel.Fill));
             cfg.Set("SkillCX", skillGrid.CenterX); cfg.Set("SkillCY", skillGrid.CenterY); cfg.Set("SkillPct", skillGrid.Pct); cfg.Set("SkillDX", skillOffX); cfg.Set("SkillDY", skillOffY);
+            if (cfg.Get("NameCharsAt", "") != RegionKey())
+            {
+                // 다른 맵 이름 칸에서 배운 값은 버림 (지금 칸에서 다시 배운 것만 남김)
+                foreach (GroundDef gr in BuildData.Grounds) cfg.Set("NameChars_" + gr.Name, 0);
+                cfg.Set("NameCharsAt", RegionKey());
+            }
             foreach (KeyValuePair<string, int[]> kv in nameCharTally)
             {
                 int mode = 0; for (int i = 1; i < kv.Value.Length; i++) if (kv.Value[i] > kv.Value[mode]) mode = i;

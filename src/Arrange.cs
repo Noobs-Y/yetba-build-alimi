@@ -76,6 +76,7 @@ namespace BuildAlimi
             if (!r.Map.IsEmpty)
             {
                 lock (regionLock) region = r.Map;
+                ResetNameChars();
                 shownStage = -1; candStage = -2; candCount = 0; lastRead = -1; manualStage = false;
                 msg.Add("✔ 맵 이름 찾았어요" + (r.MapStage >= 0 ? " (" + StageCode.Title(r.MapStage) + ")" : ""));
             }
