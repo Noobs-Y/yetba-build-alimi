@@ -46,7 +46,8 @@ class BuildMergeTest
         string old = "[흉노족 / 태성빌드]\r\n2=x\r\n[흉노족 / 검성빌드]\r\n2=x\r\n[제단 / 태성빌드]\r\n1=x\r\n";
         File.WriteAllText(f, old, new UTF8Encoding(true));
         List<string> a4 = BuildData.AddMissingDefaults(f, BuildData.Default);
-        Check("실제 기본값 → 촙태성·북방 추가", a4.Count == 2 && a4.Contains("제단 / 촙태성빌드") && a4.Contains("북방 / 북방"), string.Join(",", a4.ToArray()));
+        Check("실제 기본값 → 촙태성·북방·균열 2·레이드·난파선 추가", a4.Count == 6 && a4.Contains("제단 / 촙태성빌드") && a4.Contains("북방 / 북방")
+            && a4.Contains("균열 / 두방컷") && a4.Contains("균열 / 네방컷") && a4.Contains("레이드 / 레이드") && a4.Contains("난파선 / 난파선"), string.Join(",", a4.ToArray()));
         File.Delete(f);
 
         // 굴 그림 zip: 내 1굴.png가 있으면 받은 1굴.jpg는 안 넣고, 없는 2굴.jpg만 넣음
