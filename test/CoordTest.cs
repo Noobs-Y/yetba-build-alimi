@@ -77,8 +77,9 @@ class CoordTest
         {
             PicGrid g = PicGrid.For(p20, b);
             Check("25,10 첫 번째 → 보류", g.ToPixel(25, 10, true) == null, g.Status);
-            PointF? c = g.ToPixel(25, 10, true);
-            Check("25,10 두 번째 → 더 큰 맵", g.Cur != null && g.Cur.Nx > 25 && c.HasValue, g.Status);
+            Check("25,10 같은 좌표 두 번째 → 아직 보류 (굴 바뀐 직후 남은 좌표일 수 있음)", g.ToPixel(25, 10, true) == null && g.Cur != null && g.Cur.Nx == 20, g.Status);
+            PointF? c = g.ToPixel(26, 10, true);
+            Check("26,10 걸어서 움직임 → 더 큰 맵", g.Cur != null && g.Cur.Nx > 26 && c.HasValue, g.Status);
             int nx = g.Cur != null ? g.Cur.Nx : -1;
             Check("순간이동 직후 99,99 → 안 배움", g.ToPixel(99, 99, false) == null && g.ToPixel(99, 99, false) == null && g.Cur != null && g.Cur.Nx == nx, g.Status);
             // 다시 켜도 기억
