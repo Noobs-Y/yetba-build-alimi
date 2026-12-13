@@ -732,8 +732,10 @@ namespace BuildAlimi
         void UpdatePic()
         {
             if (!IsHandleCreated) return;
-            bool want = picShow && overlay.Visible && overlay.Mode == OverlayForm.ModeShow && curGround != null;
-            picPath = want ? StagePics.Find(curGround.Name, shownStage, PicPlainToo) : null;
+            string g = PicGround;
+            bool want = picShow && overlay.Visible && g != null
+                && (otherGround != null || overlay.Mode == OverlayForm.ModeShow || (curBuild == null && shownStage >= 0));   // 빌드 없거나 다른 사냥터여도 알아본 사냥터 굴 그림
+            picPath = want ? StagePics.Find(g, PicStage, PicPlainToo) : null;
             Bitmap b = StagePics.Load(picPath);
             if (b == null) { if (pic.Visible) pic.Hide(); return; }
             pic.SetPic(b);
@@ -741,8 +743,13 @@ namespace BuildAlimi
             PlacePic();
         }
 
+        // 굴 그림 폴더로 쓸 사냥터: 빌드를 골랐으면 그 사냥터, 안 골랐으면 맵 이름 그림으로 알아본 사냥터
+        //   빌드와 다른 사냥터 이름으로 알아봤으면 그 사냥터
+        string PicGround { get { return otherGround ?? (curBuild != null ? (curGround != null ? curGround.Name : null) : autoGround); } }
+        int PicStage { get { return otherGround != null ? otherStage : shownStage; } }
+
         // 숫자만 적은 빌드면 5-2굴 그림이 없을 때 2.png 도 씀 (앞번호까지 적은 빌드는 정확한 이름만)
-        bool PicPlainToo { get { return curBuild == null || !curBuild.Floored; } }
+        bool PicPlainToo { get { return curBuild == null || otherGround != null || !curBuild.Floored; } }
 
         // 좌표를 읽을 때마다 (화면 스레드). 못 읽으면 c = (-1,-1)
         void UpdateDot(Point c)
@@ -893,6 +900,74 @@ namespace BuildAlimi
             if (t[lastNameChars] < 100000) t[lastNameChars]++;
         }
 
+        // ── 맵 이름 그림 (MapNames) ──
+        string autoGround;   // 빌드를 안 골랐을 때 이름 그림으로 알아본 사냥터 (굴 그림 폴더)
+        string nameSeen;     // 마지막으로 이름 그림으로 알아본 사냥터 (화면 표시용)
+        class NamePending { public NameSig Sig; public HashSet<int> Stages = new HashSet<int>(); }
+        readonly Dictionary<string, List<NamePending>> namePending = new Dictionary<string, List<NamePending>>();
+
+        bool lastOtherMap;   // 마지막 맵 이름이 다른 사냥터로 보였는지 (스킬 칸 맵 크기용)
+        string otherGround;  // 빌드와 다른 사냥터로 알아본 사냥터 (지도는 이쪽 그림)
+        int otherStage = -1; // 그때 굴 번호
+
+        void SetOtherPic(string g, int stage)
+        {
+            if (g == otherGround && stage == otherStage) return;
+            otherGround = g; otherStage = g != null ? stage : -1;
+            UpdatePic();
+        }
+
+        int CheckMapName(OcrResultInfo res, int stage)
+        {
+            int r = CheckMapNameCore(res, stage);
+            lastOtherMap = stage >= 0 && r < 0;
+            return r;
+        }
+
+        int CheckMapNameCore(OcrResultInfo res, int stage)
+        {
+            NameSig sig = res.Name;
+            float nd;
+            string seen = sig != null ? MapNames.Identify(sig, out nd) : null;
+            nameSeen = seen;
+            // 빌드를 골랐어도 다른 사냥터 이름으로 알아보면(흉노족 빌드인데 북방대초원9 등, 모든 사냥터 같음):
+            //   빌드 글은 안 맞으니 굴 없음으로 두고, 지도만 알아본 사냥터의 그 굴 그림을 띄움
+            if (curBuild != null && curGround != null && stage >= 0 && seen != null && seen != curGround.Name)
+            {
+                SetOtherPic(seen, stage);
+                return -1;
+            }
+            SetOtherPic(null, -1);
+            if (curBuild == null)
+            {
+                // 빌드 없음: 이름 그림으로 알아본 사냥터의 굴 그림을 띄움. 모르는 이름이면 고른 사냥터(있으면)로
+                //   (처음 보는 이름 — 같은 사냥터의 다른 맵(제12·제13 제단 등)일 수 있음 — 은 고른 사냥터로 봄)
+                string g = seen;
+                if (g == null && curGround != null) g = curGround.Name;
+                if (stage >= 0 && g != autoGround) { autoGround = g; UpdatePic(); }   // 굴 번호는 같고 사냥터만 바뀐 경우(흉노족4 → 제단4)도 그림 바꿈
+                return g != null ? stage : -1;
+            }
+            autoGround = null;
+            if (curGround == null || stage < 0) return stage;
+            bool? same = MapNames.IsGround(curGround.Name, sig);
+            if (same == true) return stage;
+            // 처음 보는 이름 (다른 사냥터 이름으로도 안 보임): 같은 사냥터의 다른 맵일 수 있어 버리지 않고 예전 글자 수 방식으로 가림.
+            //   빌드에 있는 서로 다른 굴 3곳에서 같은 이름이 보이면 이 사냥터 이름으로 배움
+            if (sig != null && curBuild.Has(stage)) LearnName(curGround.Name, sig, stage, 3);
+            return OtherMapSameNumber() ? -1 : stage;
+        }
+
+        void LearnName(string ground, NameSig sig, int stage, int need)
+        {
+            List<NamePending> list;
+            if (!namePending.TryGetValue(ground, out list)) namePending[ground] = list = new List<NamePending>();
+            NamePending hit = null;
+            foreach (NamePending p in list) if (MapNames.Diff(p.Sig, sig) <= MapNames.SameMax) { hit = p; break; }
+            if (hit == null) { if (list.Count >= 8) list.RemoveAt(0); hit = new NamePending { Sig = sig }; list.Add(hit); }
+            hit.Stages.Add(stage);
+            if (hit.Stages.Count >= need) { MapNames.Add(ground, hit.Sig); list.Clear(); }
+        }
+
         string RegionKey() { Rectangle r; lock (regionLock) r = region; return r.X + "," + r.Y + "," + r.Width + "," + r.Height; }
 
         // 맵 이름 칸이 바뀌면 배운 글자 수를 버리고 새로 배움
@@ -917,10 +992,11 @@ namespace BuildAlimi
         {
             if (c.X < 0) return null;
             int mw = 0, mh = 0;
-            bool other = OtherMapSameNumber(); // 예: 흉노족 빌드인데 만리장성4 → 굴 그림 크기를 쓰면 안 됨
-            if (curGround != null && !other)
+            bool other = lastOtherMap && otherGround == null; // 예: 흉노족 빌드인데 만리장성4(모르는 맵) → 굴 그림 크기를 쓰면 안 됨
+            string pg = PicGround;
+            if (pg != null && !other)
             {
-                string path = StagePics.Find(curGround.Name, shownStage, PicPlainToo);
+                string path = StagePics.Find(pg, PicStage, PicPlainToo);
                 PicGrid g = path != null ? PicGrid.For(path, StagePics.Load(path)) : null;
                 if (g != null && g.Cur != null) { mw = g.Cur.Nx; mh = g.Cur.Ny; }
             }
@@ -2347,7 +2423,8 @@ namespace BuildAlimi
                 if (fixedX != res.Stage) { lastCorrectedFrom = res.Digits; stage = StageCode.Make(floor, fixedX); }
             }
             // 숫자만 같은 다른 맵(흉노족 빌드인데 만리장성4) → 사냥터 밖처럼 굴 없음으로
-            if (OtherMapSameNumber()) stage = -1;
+            //   맵 이름 그림으로 가림. 이 사냥터 이름 그림을 아직 모르면 배우는 동안만 예전 글자 수 방식
+            stage = CheckMapName(res, stage);
             // 이름 맵 (레이드: 천상계제이계11 · 해골왕의방 · 용왕용마의침소) → 끝 숫자 + 이름 글자 수로 맞춤
             if (curBuild != null && curBuild.HasNamed)
             {
@@ -2425,11 +2502,12 @@ namespace BuildAlimi
                 File.AppendAllText(Path.Combine(dir, "기록.txt"), sb.ToString(), new UTF8Encoding(true));
 
                 // 너무 많이 쌓이지 않게 최근 200장만 유지
-                string[] files = Directory.GetFiles(dir, "*.png");
+                //   이름순으로 지우면 "좌표_"·"경험치_" 그림이 숫자 이름보다 뒤라 맵 이름 그림만 바로 지워졌음 → 오래된 순으로
+                FileInfo[] files = new DirectoryInfo(dir).GetFiles("*.png");
                 if (files.Length > 200)
                 {
-                    Array.Sort(files);
-                    for (int i = 0; i < files.Length - 200; i++) File.Delete(files[i]);
+                    Array.Sort(files, delegate(FileInfo x, FileInfo y) { return x.LastWriteTime.CompareTo(y.LastWriteTime); });
+                    for (int i = 0; i < files.Length - 200; i++) files[i].Delete();
                 }
             }
             catch { }

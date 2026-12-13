@@ -111,9 +111,12 @@ namespace BuildAlimi
         }
 
         // 글자 칸 나누기: 이어진 조각 → 가로로 겹치는 조각은 한 칸 (한글 자모 위아래)
-        public static List<Glyph> Glyphs(Bitmap src)
+        public static List<Glyph> Glyphs(Bitmap src) { float[,] v; return Glyphs(src, out v); }
+
+        // v = 흰 글씨 정도 (밝은 가로줄 지운 뒤) — 맵 이름 그림 만들 때 같이 씀 (MapNames)
+        public static List<Glyph> Glyphs(Bitmap src, out float[,] v)
         {
-            float[,] v = Mask(src);
+            v = Mask(src);
             int w = v.GetLength(0), h = v.GetLength(1);
             // 영역 위·아래에 걸친 밝은 가로줄(다른 창 테두리 등)은 글자가 아님 → 지움 (안 지우면 모든 글자와 한 칸으로 합쳐짐)
             for (int y = 0; y < h; y++)
@@ -393,7 +396,13 @@ namespace BuildAlimi
             // 형식: 숫자 1~3개, 또는 숫자 1~2개 - 숫자 1~3개
             var r = new MapDigitsResult { Worst = worst, Log = log.ToString() };
             // 이름 폭: 첫 조각 왼쪽 ~ 숫자 시작. 한글 한 글자 ≈ 글자 높이 × 1.09 (게임 화면에서 잼: 흉노족 75px, 만리장성 101px, 높이 23)
-            if (i >= 0 && i + 1 < gs.Count && chars.Count > 0 && rowH > 0) r.NameChars = (int)Math.Round((gs[i + 1].R.X - gs[0].R.X) / (rowH * 1.09f));
+            //   왼쪽 끝은 글자 사이가 벌어진 곳까지만 (칸에 같이 잡힌 다른 글씨를 이름으로 세지 않게)
+            if (i >= 0 && i + 1 < gs.Count && chars.Count > 0 && rowH > 0)
+            {
+                int j = i;
+                while (j > 0 && gs[j].R.X - gs[j - 1].R.Right <= rowH * 0.9f) j--;
+                r.NameChars = (int)Math.Round((gs[i + 1].R.X - gs[j].R.X) / (rowH * 1.09f));
+            }
             int dash = s.IndexOf('-');
             if (dash < 0)
             {

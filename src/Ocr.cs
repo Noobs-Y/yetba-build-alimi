@@ -28,6 +28,7 @@ namespace BuildAlimi
         public string Text = "";
         public int Stage = -1;
         public int NameChars = -1;     // 맵 이름 글자 수 어림 (MapDigitsResult.NameChars)
+        public NameSig Name;           // 끝 숫자 뺀 이름 부분 그림 (MapNames) — 어느 사냥터인지 가리는 데 씀
         public string Digits = "";
         public bool Weak;
         public string Method = "OCR";   // 모양 / OCR
@@ -104,6 +105,7 @@ namespace BuildAlimi
             MapDigitsResult r = null;
             try { r = MapDigits.Read(src); } catch { r = null; }
             var info = new OcrResultInfo { Method = MethodDigits };
+            try { info.Name = MapNames.Extract(src); } catch { info.Name = null; }
             if (r == null)
             {
                 try { info.NameChars = MapDigits.NameOnlyChars(src); } catch { }   // 레이드 맵처럼 숫자 없는 이름 (Stage는 -1 그대로)

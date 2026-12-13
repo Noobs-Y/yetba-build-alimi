@@ -1,0 +1,245 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.IO;
+using System.Text;
+
+namespace BuildAlimi
+{
+    // ── 맵 이름 그림 대조 (OCR 안 씀) ──
+    // 맵 이름에서 끝 숫자를 뺀 이름 부분(흉노족 / 제13폭염도제단 / 해골왕의방)을 한 덩어리 그림으로 떼어
+    // 높이 16칸으로 맞춘 흰 정도 칸값으로 기억해 두고, 화면 이름과 겹쳐 봐서 어느 사냥터인지 알아냄.
+    // 게임 글꼴은 늘 같아서 같은 이름이면 거의 똑같고, 다른 이름이면 폭·모양이 크게 다름.
+    // 칸 위치·크기가 바뀌어도 이름 글자만 떼어 높이를 맞추므로 그대로 맞음.
+    public class NameSig
+    {
+        public string Ground = "";
+        public int W, H;
+        public float[] V;
+        public float Ink;   // 흰 정도 합
+
+        public string Encode()
+        {
+            var sb = new StringBuilder();
+            foreach (float f in V) sb.Append("0123456789abcdef"[Math.Max(0, Math.Min(15, (int)Math.Round(f * 15)))]);
+            return Ground + "|" + W + "|" + H + "|" + sb;
+        }
+
+        public static NameSig Decode(string line)
+        {
+            try
+            {
+                string[] p = line.Split('|');
+                if (p.Length != 4) return null;
+                var s = new NameSig { Ground = p[0].Trim(), W = int.Parse(p[1]), H = int.Parse(p[2]) };
+                if (s.W < 2 || s.H < 2 || p[3].Length != s.W * s.H || s.Ground.Length == 0) return null;
+                s.V = new float[s.W * s.H];
+                for (int i = 0; i < s.V.Length; i++) { s.V[i] = Convert.ToInt32(p[3][i].ToString(), 16) / 15f; s.Ink += s.V[i]; }
+                return s;
+            }
+            catch { return null; }
+        }
+    }
+
+    public static class MapNames
+    {
+        public const int SH = 16;              // 이름 그림 높이 칸 수
+        public const float SameMax = 0.35f;    // 이 값 이하면 같은 이름 (0 = 똑같음, 1 = 하나도 안 겹침). 시험: 같은 이름 ≤0.20(0.8·1.3배 화면 포함), 다른 이름 ≥0.61
+        public const float AspectTol = 0.14f;  // 가로세로비가 이만큼 넘게 다르면 다른 이름
+
+        // 끝 숫자를 뺀 이름 부분 그림. 이름을 못 찾으면 null
+        public static NameSig Extract(Bitmap src)
+        {
+            if (src == null) return null;
+            float[,] v;
+            List<MapDigits.Glyph> gs = MapDigits.Glyphs(src, out v);
+            if (gs.Count < 1) return null;
+            float rowH = 0; foreach (MapDigits.Glyph g in gs) rowH = Math.Max(rowH, g.R.Height);
+            if (rowH < 6) return null;
+            // 글자 사이가 벌어진 곳에서 덩어리로 나눔 (칸에 같이 잡힌 다른 글씨·아이콘과 떼기)
+            var runs = new List<int[]>();   // {시작, 끝}
+            int rs = 0;
+            for (int k = 1; k <= gs.Count; k++)
+                if (k == gs.Count || gs[k].R.X - gs[k - 1].R.Right > rowH * 0.9f) { runs.Add(new[] { rs, k - 1 }); rs = k; }
+            // 끝이 숫자인 덩어리(오른쪽부터) = 맵 이름+굴 번호. 없으면(레이드·마을) 칸 가운데에 가장 가까운 덩어리
+            int[] pick = null;
+            for (int k = runs.Count - 1; k >= 0 && pick == null; k--)
+            {
+                float d, mg;
+                if (MapDigits.Classify(gs[runs[k][1]], out d, out mg) != '?') pick = runs[k];
+            }
+            if (pick == null)
+            {
+                float cx = v.GetLength(0) / 2f, bestD = float.MaxValue;
+                foreach (int[] run in runs)
+                {
+                    float mx = (gs[run[0]].R.X + gs[run[1]].R.Right) / 2f;
+                    if (Math.Abs(mx - cx) < bestD) { bestD = Math.Abs(mx - cx); pick = run; }
+                }
+            }
+            if (pick == null) return null;
+            // 끝 숫자·'-' 건너뛰기
+            int start = pick[0], end = pick[1];
+            while (end >= start)
+            {
+                float d, mg;
+                if (MapDigits.Classify(gs[end], out d, out mg) == '?') break;
+                end--;
+            }
+            if (end < start) return null;
+            Rectangle r = gs[start].R;
+            for (int k = start + 1; k <= end; k++) r = Rectangle.Union(r, gs[k].R);
+            if (r.Width < rowH * 0.8f) return null;   // 한 글자도 안 되면 이름으로 안 봄
+            return FromMask(v, r);
+        }
+
+        static NameSig FromMask(float[,] v, Rectangle r)
+        {
+            int W = Math.Max(4, Math.Min(240, (int)Math.Round(SH * r.Width / (float)r.Height)));
+            var s = new NameSig { W = W, H = SH, V = new float[W * SH] };
+            int vw = v.GetLength(0), vh = v.GetLength(1);
+            float cw = r.Width / (float)W, ch = r.Height / (float)SH;
+            for (int gy = 0; gy < SH; gy++)
+                for (int gx = 0; gx < W; gx++)
+                {
+                    float ax = r.X + gx * cw, bx = ax + cw, ay = r.Y + gy * ch, by = ay + ch;
+                    float on = 0, all = 0;
+                    for (int y = (int)ay; y < by && y < vh; y++)
+                    {
+                        float wy = Math.Min(by, y + 1) - Math.Max(ay, y);
+                        if (wy <= 0) continue;
+                        for (int x = (int)ax; x < bx && x < vw; x++)
+                        {
+                            float wx = Math.Min(bx, x + 1) - Math.Max(ax, x);
+                            if (wx <= 0) continue;
+                            all += wx * wy; on += wx * wy * v[x, y];
+                        }
+                    }
+                    float f = all > 0 ? on / all : 0f;
+                    s.V[gy * W + gx] = f; s.Ink += f;
+                }
+            return s;
+        }
+
+        // 두 이름 그림 차이 0~1 (가로세로비가 많이 다르면 1)
+        public static float Diff(NameSig a, NameSig b)
+        {
+            if (a == null || b == null) return 1f;
+            float ra = a.W / (float)a.H, rb = b.W / (float)b.H;
+            if (Math.Abs(ra - rb) / Math.Max(ra, rb) > AspectTol) return 1f;
+            // b 를 a 칸에 맞춰 다시 뽑아 비교 (조금 어긋나도 되게 가로 ±1칸 밀어 본 것 중 가장 잘 맞는 값)
+            float best = 1f;
+            for (int sh = -1; sh <= 1; sh++)
+            {
+                float diff = 0, ink = 0;
+                for (int y = 0; y < a.H; y++)
+                {
+                    int by = Math.Min(b.H - 1, (int)((y + 0.5f) * b.H / a.H));
+                    for (int x = 0; x < a.W; x++)
+                    {
+                        int bx = (int)((x + 0.5f) * b.W / a.W) + sh;
+                        float fb = bx >= 0 && bx < b.W ? b.V[by * b.W + bx] : 0f;
+                        float fa = a.V[y * a.W + x];
+                        diff += Math.Abs(fa - fb); ink += fa + fb;
+                    }
+                }
+                if (ink > 0) best = Math.Min(best, diff / ink);
+            }
+            return best;
+        }
+
+        // ── 기억한 이름 그림 (기본 + exe 옆 맵이름모양.txt) ──
+        static readonly object lk = new object();
+        static List<NameSig> known;
+        public static string FilePath { get { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "맵이름모양.txt"); } }
+
+        static void Ensure()
+        {
+            if (known != null) return;
+            known = new List<NameSig>();
+            foreach (string l in MapNameDefaults.Rows) { NameSig s = NameSig.Decode(l); if (s != null) known.Add(s); }
+            try
+            {
+                if (File.Exists(FilePath))
+                    foreach (string l in File.ReadAllLines(FilePath, Encoding.UTF8))
+                    {
+                        if (l.StartsWith("#")) continue;
+                        NameSig s = NameSig.Decode(l); if (s != null) known.Add(s);
+                    }
+            }
+            catch { }
+        }
+
+        // 테스트용: 기억 지우고 기본만 (또는 아무것도 없이)
+        public static void ResetForTest(bool withDefaults)
+        {
+            lock (lk) { known = new List<NameSig>(); if (withDefaults) foreach (string l in MapNameDefaults.Rows) { NameSig s = NameSig.Decode(l); if (s != null) known.Add(s); } }
+        }
+        public static bool NoSave;
+
+        public static bool HasAny(string ground)
+        {
+            lock (lk) { Ensure(); foreach (NameSig s in known) if (s.Ground == ground) return true; return false; }
+        }
+
+        // 이 사냥터 이름 그림과 같은지 (기억한 게 없으면 null = 모름)
+        public static bool? IsGround(string ground, NameSig sig)
+        {
+            if (sig == null) return null;
+            lock (lk)
+            {
+                Ensure();
+                bool any = false;
+                foreach (NameSig s in known)
+                {
+                    if (s.Ground != ground) continue;
+                    any = true;
+                    if (Diff(s, sig) <= SameMax) return true;
+                }
+                return any ? (bool?)false : null;
+            }
+        }
+
+        // 기억한 이름 중 가장 닮은 사냥터 (없으면 null)
+        public static string Identify(NameSig sig, out float diff)
+        {
+            diff = 1f;
+            if (sig == null) return null;
+            string best = null;
+            lock (lk)
+            {
+                Ensure();
+                foreach (NameSig s in known)
+                {
+                    float d = Diff(s, sig);
+                    if (d < diff) { diff = d; best = s.Ground; }
+                }
+            }
+            return diff <= SameMax ? best : null;
+        }
+
+        // 새 이름 그림 기억 (사냥터마다 최대 6개 — 화면 배율이 달라 모양이 조금 다른 경우)
+        public static void Add(string ground, NameSig sig)
+        {
+            if (sig == null || string.IsNullOrEmpty(ground)) return;
+            var copy = new NameSig { Ground = ground, W = sig.W, H = sig.H, V = sig.V, Ink = sig.Ink };
+            lock (lk)
+            {
+                Ensure();
+                int n = 0; NameSig oldest = null;
+                foreach (NameSig s in known) if (s.Ground == ground) { n++; if (oldest == null) oldest = s; }
+                if (n >= 6 && oldest != null) known.Remove(oldest);
+                known.Add(copy);
+                if (NoSave) return;
+                try
+                {
+                    var lines = new List<string> { "# 맵 이름 그림 (알리미가 스스로 배움). 지우면 다시 배워요. 사냥터|가로|세로|칸값" };
+                    var defaults = new HashSet<string>(MapNameDefaults.Rows);
+                    foreach (NameSig s in known) { string e = s.Encode(); if (!defaults.Contains(e)) lines.Add(e); }
+                    File.WriteAllLines(FilePath, lines.ToArray(), new UTF8Encoding(true));
+                }
+                catch { }
+            }
+        }
+    }
+}

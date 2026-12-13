@@ -124,7 +124,10 @@ namespace BuildAlimi
             if (learn && !isFixed && (x > maxX || y > maxY))
             {
                 bool outside = Cur == null || x >= Cur.Nx || y >= Cur.Ny;
-                if (outside && pending != new Point(x, y)) { pending = new Point(x, y); return null; }
+                // 맵 크기를 넘는 좌표는 그 근처에서 실제로 걸어 움직인 게 보여야 인정
+                //   (같은 좌표가 두 번 = 굴 바뀐 직후 이전 맵 좌표가 남아 있는 것일 수 있음 — 제단1 28×32가 x=31 때문에 56×64가 됐었음)
+                if (outside && (pending.X < 0 || pending == new Point(x, y) || Math.Abs(x - pending.X) > 3 || Math.Abs(y - pending.Y) > 3))
+                { pending = new Point(x, y); return null; }
                 pending = new Point(-1, -1);
                 maxX = Math.Max(maxX, x); maxY = Math.Max(maxY, y);
                 if (outside) { Choose(); SaveSeen(key, maxX, maxY); }
