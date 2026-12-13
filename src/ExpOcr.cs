@@ -163,6 +163,8 @@ namespace BuildAlimi
             return score >= IconMinScore ? best : Rectangle.Empty;
         }
 
+        public static int IconOverlap = 30; // 아이콘 칸 오른쪽 몇 %를 숫자 줄에 포함할지
+
         public static ExpReadInfo Read(Bitmap src)
         {
             var info = new ExpReadInfo();
@@ -181,7 +183,9 @@ namespace BuildAlimi
             if (!ic.IsEmpty)
             {
                 iconSeenSize = src.Size;
-                int x0 = Math.Min(src.Width - 1, ic.Right);
+                // 숫자는 오른쪽 정렬이라 200억대(맨 앞 2)부터 아이콘 바로 옆까지 옴.
+                // 아이콘 칸을 실제보다 크게 잡으면 맨 앞자리가 잘려서, 아이콘 끝보다 조금 왼쪽부터 읽음
+                int x0 = Math.Max(0, Math.Min(src.Width - 1, ic.Right - ic.Width * IconOverlap / 100));
                 int y0 = Math.Max(0, ic.Y - ic.Height / 4), y1 = Math.Min(src.Height, ic.Bottom + ic.Height / 4);
                 if (src.Width - x0 >= ic.Width && y1 - y0 >= 8)
                     using (Bitmap line = src.Clone(new Rectangle(x0, y0, src.Width - x0, y1 - y0), PixelFormat.Format32bppArgb))
@@ -672,6 +676,8 @@ namespace BuildAlimi
         public bool Finished;
         public DateTime StartTime, EndTime;
         long cand = -2; int candCount; bool candSure = true;
+        int heldNeed = int.MaxValue;               // 사냥 중 무시한 (자릿수 줄어든) 값을 다시 시작 때 받아들일 확인 횟수
+        public const long MaxExp = 50000000000L;   // 게임 경험치 최대 500억
 
         public TimeSpan Elapsed
         {
@@ -706,7 +712,7 @@ namespace BuildAlimi
         // 읽은 값 넣기 (sure = 모양 비교로 읽음). 인정된 값이 바뀌면 true
         public bool Feed(long v, bool sure)
         {
-            if (v < 0) return false;
+            if (v < 0 || v > MaxExp) return false; // 경험치 최대 500억: 넘으면 잘못 읽은 값
             // 같은 값이 이어지거나, 사냥 중처럼 조금씩 늘어나는 값이 이어지면 한 줄기로 셈
             // (예전엔 똑같은 값만 셌더니, 경험치가 계속 오르는 동안엔 자릿수가 바뀐 값을 영영 인정 못 했음)
             // 오르는 값을 이어 세는 건 모양 비교로 확실히 읽은 값만 (OCR은 똑같은 값만)
@@ -725,6 +731,9 @@ namespace BuildAlimi
                 else if (v < Current || v - Current > Current / 10) need = 3;
             }
             if (!sure) need += 2;
+            // 사냥 중 자릿수가 줄어든 값은 맨 앞자리가 잘려 읽힌 것으로 보고 무시 (획득이 0으로 떨어지지 않게).
+            // 진짜로 줄었으면(캐릭 바꿈 등) 사냥을 다시 시작할 때 받아들임
+            if (Hunting && Current >= 0 && v.ToString().Length < Current.ToString().Length) { heldNeed = need; return false; }
             if (candCount < need) return false;
             Current = v;
             if (Hunting && Start < 0) Start = v;
@@ -736,6 +745,9 @@ namespace BuildAlimi
             Hunting = true; Finished = false;
             StartTime = DateTime.Now;
             EndValue = -1;
+            // 지난 사냥 중 자릿수가 줄어 무시하던 값이 충분히 이어졌으면 이제 받아들임
+            if (cand >= 0 && cand != Current && cand <= MaxExp && candCount >= Math.Min(heldNeed, 10)) Current = cand;
+            heldNeed = int.MaxValue;
             Start = Current; // 아직 못 읽었으면 -1 → 처음 인정되는 값이 시작값
         }
 
@@ -747,6 +759,6 @@ namespace BuildAlimi
             EndValue = Current;
         }
 
-        public void ResetReading() { Current = -1; cand = -2; candCount = 0; candSure = true; }
+        public void ResetReading() { Current = -1; cand = -2; candCount = 0; candSure = true; heldNeed = int.MaxValue; }
     }
 }
