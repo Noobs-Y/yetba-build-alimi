@@ -188,6 +188,8 @@ namespace BuildAlimi
             // 용왕용마의침소: 정사각형 그림이지만 실제 맵은 가로로 긴 맵을 눌러 담은 것 (물건 아이콘은 크기 그대로)
             //   그림의 용소녀 표시(223.75, 370) = 게임 좌표 44,34 (사용자 스샷: 캐릭 44,36, 용소녀 2칸 위) → 약 120×55
             { "레이드\\용왕용마의침소", new Size(120, 55) },
+            // 난파선5: 무늬로는 75×60(8px)과 25×20(24px)이 거의 같은 점수라 75×60이 뽑힘. 다른 난파선 굴처럼 24px = 1칸 (좌표 20,11 캐릭 위치로 확인)
+            { "난파선\\5굴", new Size(25, 20) },
         };
         public static string FixedPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "맵크기.txt");
 
