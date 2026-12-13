@@ -951,10 +951,14 @@ namespace BuildAlimi
             if (curGround == null || stage < 0) return stage;
             bool? same = MapNames.IsGround(curGround.Name, sig);
             if (same == true) return stage;
+            // 이 사냥터 이름 모양을 아는데 안 맞음 = 다른 맵 (북방 빌드인데 흉가3 등) → 굴 없음.
+            //   예전엔 글자 수로만 가렸는데, 글자 수는 지금 있는 맵에서 세서 흉가에 오래 있으면 흉가 글자 수를 북방 것으로 배워 켜졌음.
+            //   (레이드 이름 맵은 뒤에서 따로 맞춤)
+            if (same == false) return -1;
             // 처음 보는 이름 (다른 사냥터 이름으로도 안 보임): 같은 사냥터의 다른 맵일 수 있어 버리지 않고 예전 글자 수 방식으로 가림.
             //   빌드에 있는 서로 다른 굴 3곳에서 같은 이름이 보이면 이 사냥터 이름으로 배움.
             //   이미 이름 모양을 아는 사냥터는 다른 모양을 배우지 않음 (흉노족 빌드를 고른 채 난파선을 돌아 "난파선"을 흉노족으로 배웠었음)
-            if (sig != null && same == null && curBuild.Has(stage)) LearnName(curGround.Name, sig, stage, 3);
+            if (sig != null && curBuild.Has(stage)) LearnName(curGround.Name, sig, stage, 3);
             return OtherMapSameNumber() ? -1 : stage;
         }
 
