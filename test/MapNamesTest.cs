@@ -66,7 +66,7 @@ class MapNamesTest
         for (int i = 0; i < sigs.Count; i++)
         {
             float d; string g = MapNames.Identify(sigs[i].Value, out d);
-            string want = sigs[i].Key == "해골왕" ? "레이드" : (sigs[i].Key == "흉노족" || sigs[i].Key == "제단") ? sigs[i].Key : null;
+            string want = sigs[i].Key == "해골왕" ? "레이드" : sigs[i].Key == "유적" ? "유적" : (sigs[i].Key == "흉노족" || sigs[i].Key == "제단") ? sigs[i].Key : null;
             if (g != want) { wrong++; Console.WriteLine("  알아보기 틀림: " + names[i] + " → " + (g ?? "모름") + " (" + d.ToString("0.00") + ")"); }
         }
         Console.WriteLine("기본 그림으로 알아보기: " + (sigs.Count - wrong) + "/" + sigs.Count + (wrong == 0 ? " PASS" : " FAIL"));
