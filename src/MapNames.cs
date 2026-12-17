@@ -17,12 +17,14 @@ namespace BuildAlimi
         public int W, H;
         public float[] V;
         public float Ink;   // 흰 정도 합
+        // 끝 모양: 이름 끝 글자만 (예: "유적" — 제1~제16, 폭염도·가릉도 유적 모두 같은 맵). 파일에선 사냥터 앞에 "끝:"
+        public bool Suffix;
 
         public string Encode()
         {
             var sb = new StringBuilder();
             foreach (float f in V) sb.Append("0123456789abcdef"[Math.Max(0, Math.Min(15, (int)Math.Round(f * 15)))]);
-            return Ground + "|" + W + "|" + H + "|" + sb;
+            return (Suffix ? "끝:" : "") + Ground + "|" + W + "|" + H + "|" + sb;
         }
 
         public static NameSig Decode(string line)
@@ -32,6 +34,7 @@ namespace BuildAlimi
                 string[] p = line.Split('|');
                 if (p.Length != 4) return null;
                 var s = new NameSig { Ground = p[0].Trim(), W = int.Parse(p[1]), H = int.Parse(p[2]) };
+                if (s.Ground.StartsWith("끝:")) { s.Suffix = true; s.Ground = s.Ground.Substring(2).Trim(); }
                 if (s.W < 2 || s.H < 2 || p[3].Length != s.W * s.H || s.Ground.Length == 0) return null;
                 s.V = new float[s.W * s.H];
                 for (int i = 0; i < s.V.Length; i++) { s.V[i] = Convert.ToInt32(p[3][i].ToString(), 16) / 15f; s.Ink += s.V[i]; }
@@ -46,6 +49,7 @@ namespace BuildAlimi
         public const int SH = 16;              // 이름 그림 높이 칸 수
         public const float SameMax = 0.35f;    // 이 값 이하면 같은 이름 (0 = 똑같음, 1 = 하나도 안 겹침). 시험: 같은 이름 ≤0.20(0.8·1.3배 화면 포함), 다른 이름 ≥0.61
         public const float AspectTol = 0.14f;  // 가로세로비가 이만큼 넘게 다르면 다른 이름
+        public static int TailPct = 30;        // 끝 몇 %를 따로 비교할지
 
         // 끝 숫자를 뺀 이름 부분 그림. 이름을 못 찾으면 null
         public static NameSig Extract(Bitmap src)
@@ -125,13 +129,18 @@ namespace BuildAlimi
         public static float Diff(NameSig a, NameSig b)
         {
             if (a == null || b == null) return 1f;
+            if (a.Suffix) return SuffixDiff(a, b);
+            if (b.Suffix) return SuffixDiff(b, a);
             float ra = a.W / (float)a.H, rb = b.W / (float)b.H;
             if (Math.Abs(ra - rb) / Math.Max(ra, rb) > AspectTol) return 1f;
             // b 를 a 칸에 맞춰 다시 뽑아 비교 (조금 어긋나도 되게 가로 ±1칸 밀어 본 것 중 가장 잘 맞는 값)
+            // 끝 글자들도 따로 비교해 둘 중 큰 값: "제7폭염도유적" ↔ "제13폭염도제단" 처럼 앞은 같고 끝만 다른 이름이
+            //   전체 평균으론 비슷하게(0.33) 나와 같은 사냥터로 봤음
+            int tail = a.W - a.W * TailPct / 100;
             float best = 1f;
             for (int sh = -1; sh <= 1; sh++)
             {
-                float diff = 0, ink = 0;
+                float diff = 0, ink = 0, tdiff = 0, tink = 0;
                 for (int y = 0; y < a.H; y++)
                 {
                     int by = Math.Min(b.H - 1, (int)((y + 0.5f) * b.H / a.H));
@@ -140,9 +149,39 @@ namespace BuildAlimi
                         int bx = (int)((x + 0.5f) * b.W / a.W) + sh;
                         float fb = bx >= 0 && bx < b.W ? b.V[by * b.W + bx] : 0f;
                         float fa = a.V[y * a.W + x];
-                        diff += Math.Abs(fa - fb); ink += fa + fb;
+                        float d = Math.Abs(fa - fb);
+                        diff += d; ink += fa + fb;
+                        if (x >= tail) { tdiff += d; tink += fa + fb; }
                     }
                 }
+                if (ink > 0)
+                {
+                    float s = diff / ink;
+                    if (tink > 0) s = Math.Max(s, tdiff / tink);
+                    best = Math.Min(best, s);
+                }
+            }
+            return best;
+        }
+
+        // 끝 모양 t 와 이름 b 의 오른쪽 끝을 그대로(늘리지 않고) 겹쳐 봄. 높이를 16칸으로 맞춰 둬서 글자 폭도 같음
+        //   앞부분(제7·제10, 폭염도·가릉도)이 달라 이름 폭이 바뀌어도 끝 글자만 맞으면 같은 사냥터
+        static float SuffixDiff(NameSig t, NameSig b)
+        {
+            if (b.H != t.H || b.W < t.W + 4) return 1f;   // 끝 글자 앞에 뭔가 더 있어야 함
+            float best = 1f;
+            for (int sh = -2; sh <= 2; sh++)
+            {
+                int ox = b.W - t.W + sh;   // b 에서 t 가 시작하는 칸
+                float diff = 0, ink = 0;
+                for (int y = 0; y < t.H; y++)
+                    for (int x = 0; x < t.W; x++)
+                    {
+                        int bx = ox + x;
+                        float fb = bx >= 0 && bx < b.W ? b.V[y * b.W + bx] : 0f;
+                        float fa = t.V[y * t.W + x];
+                        diff += Math.Abs(fa - fb); ink += fa + fb;
+                    }
                 if (ink > 0) best = Math.Min(best, diff / ink);
             }
             return best;

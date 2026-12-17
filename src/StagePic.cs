@@ -190,6 +190,12 @@ namespace BuildAlimi
             { "레이드\\용왕용마의침소", new Size(120, 55) },
             // 난파선5: 무늬로는 75×60(8px)과 25×20(24px)이 거의 같은 점수라 75×60이 뽑힘. 다른 난파선 굴처럼 24px = 1칸 (좌표 20,11 캐릭 위치로 확인)
             { "난파선\\5굴", new Size(25, 20) },
+            // 유적: 바닥 벽돌 한 장(약 12px)을 한 칸으로 잡아 2배 촘촘하게 뽑힘 (1굴 80×80 → 좌표 틀림, 사용자 확인).
+            //   다른 유적 굴(2·3·6굴 등)은 약 24px = 1칸이라 같은 크기로 맞춤
+            { "유적\\1굴", new Size(40, 40) },
+            { "유적\\8굴", new Size(30, 30) },
+            { "유적\\9굴", new Size(20, 40) },
+            { "유적\\10굴", new Size(20, 20) },
         };
         public static string FixedPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "맵크기.txt");
 

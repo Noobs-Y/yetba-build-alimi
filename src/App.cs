@@ -307,6 +307,7 @@ namespace BuildAlimi
         bool picDot = true;
         Point lastCoord = new Point(-1, -1);
         string lastCoordPic;
+        DateTime coordJumpAt = DateTime.MinValue; string coordJumpPic;   // 마지막으로 좌표가 뛴 때와 그때 그림
         int coordFails;
 
         Rectangle region = Rectangle.Empty;
@@ -758,8 +759,12 @@ namespace BuildAlimi
             coordFails = 0;
             if (c != lastCoord) PetActivity();
             // 걸어서 이어진 좌표만 맵 크기 학습에 씀 (순간이동·굴 바뀐 직후는 그림이 아직 이전 굴일 수 있음)
-            bool learn = lastCoord.X >= 0 && lastCoordPic == picPath
-                && Math.Abs(c.X - lastCoord.X) <= 3 && Math.Abs(c.Y - lastCoord.Y) <= 3;
+            bool walk = lastCoord.X >= 0 && Math.Abs(c.X - lastCoord.X) <= 3 && Math.Abs(c.Y - lastCoord.Y) <= 3;
+            // 좌표가 뛰면(굴 이동·순간이동) 그때 그림을 기억. 그림이 아직 안 바뀐 채 새 맵을 걸으면 이전 굴 크기로 잘못 배움
+            //   (제단3·난파선3에 같은 좌표 15,38, 제단1 28×32 → 56×64 등). 그림이 바뀌었거나 10초 지나면(같은 맵 안 순간이동) 배움
+            if (!walk) { coordJumpAt = DateTime.Now; coordJumpPic = picPath; }
+            bool learn = walk && lastCoordPic == picPath
+                && (picPath != coordJumpPic || (DateTime.Now - coordJumpAt).TotalSeconds > 10);
             lastCoord = c; lastCoordPic = picPath;
             PointF? p = null; float tile = 0;
             if (picDot && pic.Visible && picPath != null)
