@@ -46,8 +46,9 @@ class BuildMergeTest
         string old = "[흉노족 / 태성빌드]\r\n2=x\r\n[흉노족 / 검성빌드]\r\n2=x\r\n[제단 / 태성빌드]\r\n1=x\r\n";
         File.WriteAllText(f, old, new UTF8Encoding(true));
         List<string> a4 = BuildData.AddMissingDefaults(f, BuildData.Default);
-        Check("실제 기본값 → 촙태성·북방·균열 2·레이드·난파선·유적 추가", a4.Count == 7 && a4.Contains("제단 / 촙태성빌드") && a4.Contains("북방 / 북방")
-            && a4.Contains("균열 / 두방컷") && a4.Contains("균열 / 네방컷") && a4.Contains("레이드 / 레이드") && a4.Contains("난파선 / 난파선") && a4.Contains("유적 / 유적"), string.Join(",", a4.ToArray()));
+        Check("실제 기본값 → 촙태성·북방·균열 2·레이드·난파선·유적·갯바위·화산굴 2 추가", a4.Count == 10 && a4.Contains("제단 / 촙태성빌드") && a4.Contains("북방 / 북방")
+            && a4.Contains("균열 / 두방컷") && a4.Contains("균열 / 네방컷") && a4.Contains("레이드 / 레이드") && a4.Contains("난파선 / 난파선") && a4.Contains("유적 / 유적")
+            && a4.Contains("갯바위 / 갯바위") && a4.Contains("화산굴 / 검황빌드") && a4.Contains("화산굴 / 귀검빌드"), string.Join(",", a4.ToArray()));
         File.Delete(f);
 
         // 굴 그림 zip: 내 1굴.png가 있으면 받은 1굴.jpg는 안 넣고, 없는 2굴.jpg만 넣음
