@@ -213,11 +213,23 @@ namespace BuildAlimi
                     foreach (string l in File.ReadAllLines(FilePath, Encoding.UTF8))
                     {
                         if (l.StartsWith("#")) continue;
-                        NameSig s = NameSig.Decode(l); if (s != null) known.Add(s);
+                        NameSig s = NameSig.Decode(l); if (s != null && !WronglyLearned(s)) known.Add(s);
                     }
             }
             catch { }
         }
+
+        // 균열은 이름이 "차원의균열" 하나뿐: 기본 그림과 다르면 잘못 배운 것이라 버림
+        //   (균열 빌드를 켠 채 고양이굴1~3을 지나가 "고양이굴"을 균열로 배워, 진짜 균열을 다른 맵으로 버렸음)
+        static bool WronglyLearned(NameSig s)
+        {
+            if (s.Ground != "균열") return false;
+            foreach (string l in MapNameDefaults.Rows) { NameSig k = NameSig.Decode(l); if (k != null && k.Ground == s.Ground && Diff(k, s) <= SameMax) return false; }
+            return true;
+        }
+
+        // 테스트용: 파일에서 다시 읽기
+        public static void ReloadForTest() { lock (lk) { known = null; Ensure(); } }
 
         // 테스트용: 기억 지우고 기본만 (또는 아무것도 없이)
         public static void ResetForTest(bool withDefaults)

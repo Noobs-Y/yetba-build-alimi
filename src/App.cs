@@ -274,6 +274,11 @@ namespace BuildAlimi
         int keyPick; Keys pickStart; // 단축키 바꾸는 중: 1 = 시작 키 기다림, 2 = 종료 키 기다림
         readonly FxButton hotkeyBtn = new FxButton();
         readonly ShardTracker shards = new ShardTracker(); // 사냥 중 모은 차원의조각
+        // 균열 처치 수 (균열 빌드를 골랐을 때만)
+        readonly KillTracker kills = new KillTracker();
+        readonly KillForm killForm = new KillForm();
+        volatile bool killOn;
+        bool killMoved, killPlacing; // 사용자가 끌어서 옮겼는지 (안 옮겼으면 시계 위에 붙어 다님)
         readonly HuntSession session = new HuntSession(); // 굴별·바퀴별 기록
         readonly FxButton statsBtn = new FxButton();
         StatsForm statsForm;
@@ -346,7 +351,9 @@ namespace BuildAlimi
             overlay.LocationChanged += delegate { DelaySave(); if (page == PRecog) Invalidate(false); };
             overlay.SizeChanged += delegate { DelaySave(); PlacePic(); };
             overlay.LocationChanged += delegate { PlacePic(); };
-            overlay.VisibleChanged += delegate { UpdatePic(); UpdateClock(); };
+            killForm.Kills = kills;
+            killForm.LocationChanged += delegate { if (!killPlacing && !killForm.Locked && killForm.Visible) { killMoved = true; DelaySave(); } };
+            overlay.VisibleChanged += delegate { UpdatePic(); UpdateClock(); UpdateKills(); };
             overlay.LocationChanged += delegate { PlaceClock(); };
             clock.SizeChanged += delegate { PlaceClock(); };
             expOv.T = tracker;
@@ -707,6 +714,13 @@ namespace BuildAlimi
             clock.CaptureVisible = overlay.CaptureVisible;
             clock.Render();
             UpdateClock();
+            killForm.MainFont = overlay.MainFont;
+            killForm.TextColor = overlay.TextColor;
+            killForm.BgColor = overlay.BgColor;
+            killForm.BgAlpha = overlay.BgAlpha;
+            killForm.CaptureVisible = overlay.CaptureVisible;
+            if (killForm.Locked != overlay.Locked) killForm.Locked = overlay.Locked; else killForm.Render();
+            UpdateKills();
             todo.MainFont = overlay.MainFont;
             todo.TextColor = overlay.TextColor;
             todo.BgColor = overlay.BgColor;
@@ -963,9 +977,9 @@ namespace BuildAlimi
             //   (레이드 이름 맵은 뒤에서 따로 맞춤)
             if (same == false) return -1;
             // 처음 보는 이름 (다른 사냥터 이름으로도 안 보임): 같은 사냥터의 다른 맵일 수 있어 버리지 않고 예전 글자 수 방식으로 가림.
-            //   빌드에 있는 서로 다른 굴 3곳에서 같은 이름이 보이면 이 사냥터 이름으로 배움.
+            //   빌드에 있는 서로 다른 굴 5곳에서 같은 이름이 보이면 이 사냥터 이름으로 배움 (3곳이면 가는 길의 고양이굴1~3을 배웠음).
             //   이미 이름 모양을 아는 사냥터는 다른 모양을 배우지 않음 (흉노족 빌드를 고른 채 난파선을 돌아 "난파선"을 흉노족으로 배웠었음)
-            if (sig != null && curBuild.Has(stage)) LearnName(curGround.Name, sig, stage, 3);
+            if (sig != null && curBuild.Has(stage)) LearnName(curGround.Name, sig, stage, Math.Min(5, Math.Max(3, curBuild.Steps.Count)));
             return OtherMapSameNumber() ? -1 : stage;
         }
 
@@ -1116,12 +1130,57 @@ namespace BuildAlimi
             if (!IsHandleCreated) return;
             bool want = tClock.Checked && overlay.Visible;
             if (want && !clock.Visible) { clock.Show(); PlaceClock(); }
-            else if (!want && clock.Visible) clock.Hide();
+            else if (!want && clock.Visible) { clock.Hide(); PlaceKills(); }
         }
 
         void PlaceClock()
         {
             if (clock.Visible) clock.PlaceAbove(YtMiniAnchor(StagePics.RealBounds(overlay))); // 미니 플레이어가 있으면 그 위
+            PlaceKills();
+        }
+
+        // ── 균열 처치 수 ──
+        void UpdateKills()
+        {
+            if (!IsHandleCreated) return;
+            bool on = curBuild != null && curGround != null && KillTracker.IsRift(curGround.Name);
+            if (on != killOn) { kills.Reset(); killOn = on; }
+            bool want = on && overlay.Visible;
+            if (want && !killForm.Visible) { killForm.Show(); PlaceKills(); }
+            else if (!want && killForm.Visible) killForm.Hide();
+        }
+
+        void PlaceKills()
+        {
+            if (killMoved || !killForm.Visible) return;
+            killPlacing = true;
+            try { killForm.PlaceAbove(clock.Visible ? StagePics.RealBounds(clock) : YtMiniAnchor(StagePics.RealBounds(overlay))); }
+            finally { killPlacing = false; }
+        }
+
+        // 상태창의 "몬스터 처치: N마리" 읽기. 게임 화면 오른쪽 아래에서 줄을 알아서 찾음
+        void KillLoop()
+        {
+            while (running)
+            {
+                if (killOn)
+                {
+                    try
+                    {
+                        Rectangle r = KillOcr.Area(CamModel.GameClient());
+                        int v;
+                        using (Bitmap bmp = new Bitmap(r.Width, r.Height, PixelFormat.Format32bppArgb))
+                        {
+                            using (Graphics g = Graphics.FromImage(bmp)) g.CopyFromScreen(r.Location, Point.Empty, r.Size);
+                            v = KillOcr.Read(bmp, null);
+                        }
+                        if (!running) break;
+                        BeginInvoke(new Action(delegate { if (killOn && kills.Feed(v)) killForm.Render(); }));
+                    }
+                    catch { }
+                }
+                Thread.Sleep(killOn ? 200 : 500);
+            }
         }
 
         void PlacePic()
@@ -1793,6 +1852,7 @@ namespace BuildAlimi
             else overlay.Mode = OverlayForm.ModeShow;
             overlay.Render();
             UpdatePic();
+            UpdateKills();
             PetSync();
             Invalidate(false);
         }
@@ -2067,6 +2127,7 @@ namespace BuildAlimi
             if (ew > 0 && eh > 0) expRegion = new Rectangle(cfg.GetInt("ExpRegionX", 0), cfg.GetInt("ExpRegionY", 0), ew, eh);
             expOv.Bounds = new Rectangle(cfg.GetInt("ExpX", overlay.Left), cfg.GetInt("ExpY", overlay.Top + Theme.S(170)), Math.Max(Theme.S(180), cfg.GetInt("ExpW", Theme.S(300))), 60);
             EnsureOnScreen(expOv);
+            if (cfg.Get("KillX", "") != "") { killMoved = true; killForm.Location = new Point(cfg.GetInt("KillX", 0), cfg.GetInt("KillY", 0)); EnsureOnScreen(killForm); }
             tExpShow.Checked = cfg.Get("ShowExp", "1") == "1";
             keyStart = HuntKeys.Parse(cfg.Get("HuntKeyStart", ""), HuntKeys.DefaultStart);
             keyEnd = HuntKeys.Parse(cfg.Get("HuntKeyEnd", ""), HuntKeys.DefaultEnd);
@@ -2148,6 +2209,7 @@ namespace BuildAlimi
             cfg.Set("VoiceVol", volSlider.Value);
             cfg.Set("ExpRegionX", expRegion.X); cfg.Set("ExpRegionY", expRegion.Y);
             cfg.Set("ExpRegionW", expRegion.Width); cfg.Set("ExpRegionH", expRegion.Height);
+            if (killMoved) { cfg.Set("KillX", killForm.Left); cfg.Set("KillY", killForm.Top); }
             cfg.Set("ExpX", expOv.Left); cfg.Set("ExpY", expOv.Top); cfg.Set("ExpW", expOv.Width);
             cfg.Set("ShowExp", tExpShow.Checked ? "1" : "0");
             cfg.Set("HuntKeyStart", (int)keyStart); cfg.Set("HuntKeyEnd", (int)keyEnd);
@@ -2309,6 +2371,22 @@ namespace BuildAlimi
             }
 
             DebugSnapExtras();
+            // 균열 처치 수: 균열 빌드에서만 보임
+            GroundDef rift = BuildData.FindGround("균열");
+            if (rift != null)
+            {
+                GroundDef g0 = curGround; BuildDef b0 = curBuild; string s = "";
+                curGround = rift; curBuild = null; RefreshAll(); s += "균열·빌드 없음 " + killForm.Visible + "\r\n";
+                curBuild = rift.Builds[0]; RefreshAll(); s += "균열 빌드 " + (killForm.Visible == overlay.Visible && killOn) + "\r\n";
+                killForm.DebugSavePath = Path.Combine(SnapDir, "kill_wait.png"); killForm.Render();
+                kills.Feed(203); kills.Feed(203);
+                killForm.DebugSavePath = Path.Combine(SnapDir, "kill_203.png"); killForm.Render();
+                Rectangle kr = StagePics.RealBounds(killForm), cr = StagePics.RealBounds(clock);
+                s += "시계와 안 겹침 " + !kr.IntersectsWith(cr) + " " + kr + " " + cr + "\r\n";
+                curGround = g0; curBuild = g0 != null ? g0.Builds[0] : null; RefreshAll(); s += "다른 빌드 " + killForm.Visible + " 숫자 " + kills.Value + "\r\n";
+                File.WriteAllText(Path.Combine(SnapDir, "kill.txt"), s, Encoding.UTF8);
+                curBuild = b0; RefreshAll();
+            }
             // 사냥 기록 화면
             overlay.Locked = true;
             expRegion = new Rectangle(250, 147, 245, 28);
@@ -2365,6 +2443,7 @@ namespace BuildAlimi
             expOv.Visible = tExpShow.Checked;
             UpdatePic();
             UpdateClock();
+            UpdateKills();
             UpdateTodo();
             UpdateSkill();
             InitPet();
@@ -2380,6 +2459,7 @@ namespace BuildAlimi
             }
             new Thread(SkillCoordLoop) { IsBackground = true }.Start();
             new Thread(ShardLoop) { IsBackground = true }.Start();
+            new Thread(KillLoop) { IsBackground = true }.Start();
             new Thread(ExpLoop) { IsBackground = true }.Start(); // 경험치는 모양 비교라 OCR 없이도 동작
             if (JustUpdated)
                 BeginInvoke(new Action(delegate
@@ -2569,6 +2649,7 @@ namespace BuildAlimi
             expOv.Close();
             pic.Close();
             clock.Close();
+            killForm.Close();
             todo.Close();
             skillGrid.Close();
             skillPanel.Close();
