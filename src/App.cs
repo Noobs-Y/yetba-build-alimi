@@ -273,6 +273,7 @@ namespace BuildAlimi
         Keys keyStart = HuntKeys.DefaultStart, keyEnd = HuntKeys.DefaultEnd;
         int keyPick; Keys pickStart; // 단축키 바꾸는 중: 1 = 시작 키 기다림, 2 = 종료 키 기다림
         readonly FxButton hotkeyBtn = new FxButton();
+        readonly ShardTracker shards = new ShardTracker(); // 사냥 중 모은 차원의조각
         readonly HuntSession session = new HuntSession(); // 굴별·바퀴별 기록
         readonly FxButton statsBtn = new FxButton();
         StatsForm statsForm;
@@ -350,6 +351,7 @@ namespace BuildAlimi
             clock.SizeChanged += delegate { PlaceClock(); };
             expOv.T = tracker;
             expOv.S = session;
+            expOv.Shards = shards;
             expOv.LocationChanged += delegate { DelaySave(); };
             todo.LocationChanged += delegate { DelaySave(); };
             todo.SizeChanged += delegate { DelaySave(); };
@@ -1550,6 +1552,7 @@ namespace BuildAlimi
             bool active = t.Hunting || t.Finished;
             Color acc = Theme.Good;
             Theme.DrawText(g, "획득 경험치", Theme.F(8.5f, FontStyle.Regular), Theme.Dim, Sc(H.X + 18, H.Y + 48, 200, 18), StringAlignment.Near, StringAlignment.Center);
+            if (active) Theme.DrawText(g, shards.Text, Theme.F(8.5f, FontStyle.Bold), Theme.Gold, Sc(H.X + 100, H.Y + 48, H.Width - 118, 18), StringAlignment.Far, StringAlignment.Center);
             RectangleF gr = Sc(H.X + 18, H.Y + 66, H.Width - 36, 44);
             string gain = active ? "+" + ExpOcr.Korean(t.Gained) : "—";
             if (active)
@@ -1849,6 +1852,7 @@ namespace BuildAlimi
                 return;
             }
             tracker.Begin();
+            shards.Begin(tracker.StartTime);
             session.Begin(DateTime.Now, curBuild != null ? curBuild.FullName : "", curBuild != null ? curBuild.Min : -1, curBuild != null ? curBuild.Max : -1,
                 IsValid, shownStage, tracker.Current);
             expOv.Flash();
@@ -1860,6 +1864,7 @@ namespace BuildAlimi
         {
             if (!tracker.Hunting) return;
             tracker.End();
+            shards.End();
             session.End(tracker.EndTime, tracker.EndValue);
             SaveHuntRecord();
             if (statsForm != null && !statsForm.IsDisposed) statsForm.Reload(true);
@@ -1884,6 +1889,7 @@ namespace BuildAlimi
                     + " | 시간당 " + (ph >= 0 ? ExpOcr.Korean(ph) : "-")
                     + " | 시작 " + tracker.Start + " → 종료 " + tracker.EndValue;
                 if (session.Build.Length > 0) line += " | 빌드 " + session.Build + " | 바퀴 " + session.LapsDone;
+                line += shards.RecordText;
                 line += "\r\n" + HuntFile.DetailLines(session, tracker.EndTime, tracker.EndValue);
 
                 File.AppendAllText(HuntPath, line, new UTF8Encoding(true));
@@ -1947,6 +1953,34 @@ namespace BuildAlimi
                     catch { }
                 }
                 Thread.Sleep(1000);
+            }
+        }
+
+        // 채팅의 "차원의조각: N개" 읽기. 게임 화면 아래쪽에서 줄을 알아서 찾음 (위치 설정 없음)
+        void ShardLoop()
+        {
+            while (running)
+            {
+                bool set; lock (expLock) set = !expRegion.IsEmpty; // 사냥 기록을 안 쓰는 사람은 읽지 않음
+                if (set)
+                {
+                    try
+                    {
+                        Rectangle c = CamModel.GameClient();
+                        Rectangle r = new Rectangle(c.X, c.Y + c.Height / 2, c.Width, c.Height - c.Height / 2);
+                        DateTime at = DateTime.Now;
+                        int v;
+                        using (Bitmap bmp = new Bitmap(r.Width, r.Height, PixelFormat.Format32bppArgb))
+                        {
+                            using (Graphics g = Graphics.FromImage(bmp)) g.CopyFromScreen(r.Location, Point.Empty, r.Size);
+                            v = ShardOcr.Read(bmp, null);
+                        }
+                        if (!running) break;
+                        BeginInvoke(new Action(delegate { if (shards.Feed(v, at)) { expOv.Render(); Invalidate(false); } }));
+                    }
+                    catch { }
+                }
+                Thread.Sleep(600);
             }
         }
 
@@ -2281,6 +2315,7 @@ namespace BuildAlimi
             expOv.DebugSavePath = Path.Combine(SnapDir, "exp_idle.png"); SyncExp();
             tracker.Current = 7347681815; expLastRead = tracker.Current;
             expOv.DebugSavePath = Path.Combine(SnapDir, "exp_idle2.png"); expOv.Render();
+            shards.Begin(DateTime.Now.AddSeconds(-9)); foreach (int sv in new int[] { 57, 57, 60, 60 }) shards.Feed(sv, DateTime.Now);
             tracker.Begin(); tracker.StartTime = DateTime.Now.AddMinutes(-72).AddSeconds(-33);
             DateTime st0 = tracker.StartTime;
             curBuild = curGround.Builds[0];
@@ -2344,6 +2379,7 @@ namespace BuildAlimi
                 return;
             }
             new Thread(SkillCoordLoop) { IsBackground = true }.Start();
+            new Thread(ShardLoop) { IsBackground = true }.Start();
             new Thread(ExpLoop) { IsBackground = true }.Start(); // 경험치는 모양 비교라 OCR 없이도 동작
             if (JustUpdated)
                 BeginInvoke(new Action(delegate

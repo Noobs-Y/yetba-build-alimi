@@ -11,6 +11,7 @@ namespace BuildAlimi
     {
         public ExpTracker T;
         public HuntSession S;
+        public ShardTracker Shards;
         public bool HasRegion;
         public string KeyStart = "F1", KeyEnd = "F2"; // 사냥 시작·종료 단축키 이름
         static readonly Color CA = Theme.Hex(0x3DDC97), CB = Theme.Hex(0x38D6FF);
@@ -69,6 +70,7 @@ namespace BuildAlimi
             else { main = KeyStart + " 사냥 시작"; mainEm = em * 0.8f; }
             string rate = null;
             if (active) { long ph = t.PerHour; rate = ph >= 0 ? "시간당 " + ExpOcr.Korean(ph) : "계산 중…"; }
+            string shardLine = active && Shards != null ? Shards.Text : null;
             string stageLine = StageText(S, t);
             string cur = t.Current >= 0 ? "현재 " + ExpOcr.Korean(t.Current) : (HasRegion ? "경험치 읽는 중…" : "");
             if (!t.Hunting && t.Finished) cur = KeyStart + " 새로 시작" + (cur.Length > 0 ? "  ·  " + cur : "");
@@ -90,6 +92,8 @@ namespace BuildAlimi
                 float tagW = mg.MeasureString("EXP/h", smallFont, 1000, sf).Width + smallPx * 1.0f;
                 float yRate = 0, rateH = 0;
                 if (rate != null) { rateH = Math.Max(em * 0.62f * 1.2f, smallPx * 1.5f); yRate = y + em * 0.1f; y = yRate + rateH + em * 0.1f; }
+                float yShard = 0;
+                if (shardLine != null) { yShard = y + em * 0.1f; y = yShard + smallPx * 1.35f; }
                 float yStage = 0;
                 if (stageLine != null) { yStage = y + em * 0.1f; y = yStage + smallPx * 1.35f; }
                 float yCur = 0;
@@ -185,6 +189,14 @@ namespace BuildAlimi
                                 DrawFancyText(g, p, em * 0.62f, c, Theme.Mix(c, Color.Gray, 0.2f), Color.Empty, nr);
                             }
                         }
+
+                        // ── 차원의조각 ──
+                        if (shardLine != null)
+                            using (var p = TextPath(shardLine, smallFont, smallPx * 0.95f, new RectangleF(pad, yShard, innerW, smallPx * 1.5f), sf))
+                            {
+                                using (var sp = new Pen(Color.FromArgb(190, 0, 0, 0), smallPx * 0.2f) { LineJoin = LineJoin.Round }) g.DrawPath(sp, p);
+                                using (var b = new SolidBrush(Theme.Mix(Theme.Gold, Color.White, 0.25f))) g.FillPath(b, p);
+                            }
 
                         // ── 지금 굴 · 바퀴 ──
                         if (stageLine != null)

@@ -174,15 +174,25 @@ namespace BuildAlimi
             {
                 int ox = b.W - t.W + sh;   // b 에서 t 가 시작하는 칸
                 float diff = 0, ink = 0;
+                // 글자마다 따로도 비교해 가장 안 맞는 글자 값을 씀: "배선실" ↔ "화산굴" 처럼 한 글자는 다른데
+                //   전체 평균으론 비슷하게(0.30) 나오는 이름을 막음 (한글 한 글자 ≈ 17칸)
+                int n = Math.Max(1, (int)Math.Round(t.W / 17f));
+                var cd = new float[n]; var ci = new float[n];
                 for (int y = 0; y < t.H; y++)
                     for (int x = 0; x < t.W; x++)
                     {
                         int bx = ox + x;
                         float fb = bx >= 0 && bx < b.W ? b.V[y * b.W + bx] : 0f;
                         float fa = t.V[y * t.W + x];
-                        diff += Math.Abs(fa - fb); ink += fa + fb;
+                        float d = Math.Abs(fa - fb);
+                        diff += d; ink += fa + fb;
+                        int k = x * n / t.W;
+                        cd[k] += d; ci[k] += fa + fb;
                     }
-                if (ink > 0) best = Math.Min(best, diff / ink);
+                if (ink <= 0) continue;
+                float s = diff / ink;
+                for (int k = 0; k < n; k++) if (ci[k] > 0) s = Math.Max(s, cd[k] / ci[k]);
+                best = Math.Min(best, s);
             }
             return best;
         }
