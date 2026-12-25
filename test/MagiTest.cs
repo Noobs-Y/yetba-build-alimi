@@ -200,14 +200,143 @@ class MagiTest
                 };
                 draw();
                 var f = new MagiFinder { Grab = r => { grabs++; return screen.Clone(r, PixelFormat.Format32bppArgb); } };
-                int mate, got = -1; double t = 0; long slow = 0;
-                for (; t < 12; t += 0.2) { var sw = System.Diagnostics.Stopwatch.StartNew(); got = f.Read(client, At(t), out mate); slow = Math.Max(slow, sw.ElapsedMilliseconds); if (got >= 0) break; }
+                int got = -1; double t = 0; long slow = 0;
+                for (; t < 12; t += 0.2) { var sw = System.Diagnostics.Stopwatch.StartNew(); got = f.Read(client, At(t)).Magi; slow = Math.Max(slow, sw.ElapsedMilliseconds); if (got >= 0) break; }
                 Check("멈춘 글자(채팅 등)는 안 믿음", got < 0 && f.Spot.IsEmpty, got + ", 가장 오래 " + slow + "ms");
                 frozen = false; double start = t; got = -1;
-                for (; t < start + 12; t += 0.2) { int want = 25 - (int)(t - start); if (want != now) { now = want; draw(); } got = f.Read(client, At(t), out mate); if (got >= 0) break; }
+                for (; t < start + 12; t += 0.2) { int want = 25 - (int)(t - start); if (want != now) { now = want; draw(); } got = f.Read(client, At(t)).Magi; if (got >= 0) break; }
                 Check("줄어드는 글자는 자리를 외움", got == now && f.Learned && !f.Spot.IsEmpty, got + " (화면 " + now + "), " + (t - start).ToString("0.0") + "초 걸림, " + f.Spot + " 점 " + f.SpotCell.ToString("0.00"));
-                bool same = true; for (int i = 0; i < 10; i++) { now = 22 - i; if (now < 20) break; draw(); t += 1; int g2 = f.Read(client, At(t), out mate); if (g2 != now) { same = false; Console.WriteLine("     " + now + "→" + g2); } }
+                bool same = true; for (int i = 0; i < 10; i++) { now = 22 - i; if (now < 20) break; draw(); t += 1; int g2 = f.Read(client, At(t)).Magi; if (g2 != now) { same = false; Console.WriteLine("     " + now + "→" + g2); } }
                 Check("그 뒤로는 바로 읽음", same && !frozen, "");
+            }
+        }
+    }
+
+    static int ReadPar(Bitmap b, double cell, StringBuilder log, out int mate) { List<MagiOcr.Row> rows; return MagiOcr.Read(new MagiOcr.Shot(b), MagiOcr.Par, cell, log, out mate, out rows); }
+
+    // 파력무참 179초 캡처의 이름·초 + 숫자 n 을 바탕 위에
+    static Bitmap ParLine(Bitmap real, Bitmap bg, Point at, int n)
+    {
+        const double c = 2.53, x0 = 19, y0 = 7.4;
+        var b = new Bitmap(264, 44, PixelFormat.Format32bppArgb);
+        using (Graphics g = Graphics.FromImage(b))
+        {
+            g.DrawImage(bg, new Rectangle(0, 0, 264, 44), new Rectangle(at.X, at.Y, 264, 44), GraphicsUnit.Pixel);
+            g.SmoothingMode = SmoothingMode.AntiAlias; g.PixelOffsetMode = PixelOffsetMode.Half;
+            string s = n.ToString();
+            for (int k = 0; k < s.Length; k++)
+            {
+                string[] r = D[s[s.Length - 1 - k] - '0'].Split(' ');
+                using (var path = new GraphicsPath(FillMode.Winding))
+                {
+                    for (int j = 0; j < 10; j++) for (int i = 0; i < 5; i++) if (r[j][i] == '#') path.AddRectangle(new RectangleF((float)(x0 + (74 - 6 * k + i) * c), (float)(y0 + j * c), (float)c + 0.05f, (float)c + 0.05f));
+                    g.FillPath(Brushes.White, path);
+                }
+            }
+        }
+        for (int y = 0; y < 38; y++) for (int x = 0; x < 264; x++)
+        {
+            if (x > 140 && x < 220) continue;
+            Color q = real.GetPixel(x, y); int m = Math.Min(q.R, Math.Min(q.G, q.B));
+            if (m > 100) { Color o = b.GetPixel(x, y); float a = Math.Min(1f, (m - 100) / 130f); b.SetPixel(x, y, Color.FromArgb((int)(o.R + (255 - o.R) * a), (int)(o.G + (255 - o.G) * a), (int)(o.B + (255 - o.B) * a))); }
+        }
+        return b;
+    }
+
+    static Bitmap Stack(int gap, bool line, params Bitmap[] bs) // 줄을 아래로 쌓음. line = 마지막 줄 위에 회색 선
+    {
+        var o = new Bitmap(270, bs.Length * 46 + gap + 10, PixelFormat.Format32bppArgb);
+        using (Graphics g = Graphics.FromImage(o))
+        {
+            g.Clear(Color.Black);
+            for (int i = 0; i < bs.Length; i++)
+            {
+                bool last = i == bs.Length - 1;
+                g.DrawImage(bs[i], new Rectangle(0, i * 46 + (last ? gap : 0), bs[i].Width, 34), 0, 0, bs[i].Width, 34, GraphicsUnit.Pixel);
+                if (last && line) using (var b = new SolidBrush(Color.FromArgb(110, 110, 110))) g.FillRectangle(b, 0, i * 46 + gap - 9, 270, 3);
+            }
+        }
+        return o;
+    }
+
+    static void ParSkill(string dir, string full, double[] sizes)
+    {
+        Console.WriteLine("[파력무참]");
+        var m = new MagiTimer("파력무참", MagiTimer.ParBarSec); var says = new List<string>(); var bars = new SortedSet<int>(); int ends = 0; string endAt = ""; bool off = false; m.Feed(180, At(0));
+        for (double t = 0.2; t < 184; t += 0.2)
+        {
+            int left = 180 - (int)t; m.Feed(left > 0 ? left : -1, At(t));
+            if (m.Say != null) { says.Add(m.Say + "@" + left); m.Say = null; }
+            if (m.SayEnd) { ends++; endAt = left.ToString(); m.SayEnd = false; }
+            int b = m.Bar(At(t)); if (b > 0) { bars.Add(b); if (b != left - 135) off = true; }
+        }
+        Check("막대 45→1, 게임 초 − 135", bars.Count == 45 && bars.Max == 45 && bars.Min == 1 && !off, bars.Count + "개");
+        Check("지속 끝은 135초에 한 번, 음성은 10초에 한 번", ends == 1 && endAt == "135" && says.Count == 1 && says[0] == "파력무참 10초@10", endAt + " " + string.Join(",", says.ToArray()));
+
+        int mate;
+        using (var raw = new Bitmap(Path.Combine(dir, "파력무참_179.png"))) using (Bitmap s = To32(raw))
+        using (var raw2 = new Bitmap(Path.Combine(dir, "마기지체_159.png"))) using (Bitmap magi = To32(raw2))
+        using (Bitmap black = new Bitmap(270, 50, PixelFormat.Format32bppArgb))
+        {
+            using (Graphics g = Graphics.FromImage(black)) g.Clear(Color.Black);
+            foreach (double k in new[] { 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5 }) foreach (double e in new[] { 0.9, 1.0, 1.1 }) using (Bitmap q = Scale(s, k, InterpolationMode.HighQualityBilinear))
+            { var log = new StringBuilder(); int v = ReadPar(q, C0 * k * e, log, out mate); Check("실제 캡처 179초 크기 " + k + " 어림 " + e, v == 179 && mate == -1, v + " / " + mate + (v == 179 ? "" : "  " + log)); }
+            Check("파력무참을 마기지체로 안 읽음", MagiOcr.Read(s, C0, null) == -1, "");
+            Check("마기지체를 파력무참으로 안 읽음", ReadPar(magi, C0, null, out mate) == -1 && mate == -1, "");
+            foreach (double p in sizes)
+            {
+                int ok = 0, none = 0; var wrong = new List<string>();
+                for (int n = 0; n <= 240; n++) using (Bitmap l = ParLine(s, black, Point.Empty, n)) using (Bitmap q = Scale(l, p, InterpolationMode.HighQualityBilinear))
+                { int r = ReadPar(q, C0 * p, null, out mate); if (r == n) ok++; else if (r < 0) { none++; if (none == 1) { var lg = new StringBuilder(); ReadPar(q, C0 * p, lg, out mate); Console.WriteLine("     첫 실패 " + n + ": " + lg); } } else wrong.Add(n + "→" + r); }
+                Check("0~240초, 크기 " + (int)(p * 100) + "%", wrong.Count == 0 && ok >= 230, "맞음 " + ok + "/241, 못 읽음 " + none + ", 틀림 " + string.Join(" ", wrong.ToArray()));
+            }
+            using (Bitmap l = ParLine(s, black, Point.Empty, 143)) using (Bitmap l2 = ParLine(s, black, Point.Empty, 120))
+            {
+                using (Bitmap q = Stack(0, false, magi, l)) { int a = MagiOcr.Read(q, C0, null), v = ReadPar(q, C0, null, out mate); Check("마기 159 · 파력 143 같이", a == 159 && v == 143 && mate == -1, a + " / " + v); }
+                using (Bitmap q = Stack(0, false, l, magi)) { int a = MagiOcr.Read(q, C0, null), v = ReadPar(q, C0, null, out mate); Check("순서를 바꿔도", a == 159 && v == 143, a + " / " + v); }
+                using (Bitmap q = Stack(14, true, magi, l)) { int a = MagiOcr.Read(q, C0, null), v = ReadPar(q, C0, null, out mate); Check("선 아래 파력 = 파티원 것이라 내 것 아님", a == 159 && v == -1 && mate == 143, a + " / " + v + " / " + mate); }
+                using (Bitmap q = Stack(14, true, l, l2)) { int v = ReadPar(q, C0, null, out mate); Check("나 143 · 파티원 120", v == 143 && mate == 120, v + " / " + mate); }
+                // 줄 고정: 내 것이 노란 "파력무참 준비"일 때
+                using (Bitmap yel = To32(l))
+                {
+                    for (int y = 0; y < yel.Height; y++) for (int x = 0; x < yel.Width; x++) { Color c = yel.GetPixel(x, y); yel.SetPixel(x, y, x > 140 ? Color.Black : Color.FromArgb(c.R, c.G, c.B / 5)); }
+                    using (Bitmap q = Stack(14, false, yel, l2)) { int v = ReadPar(q, C0, null, out mate); Check("내 것은 준비 · 파티원 120", v == -1 && mate == 120, v + " / " + mate); }
+                }
+                // 다른 자리에 둔 표시 창에 파력무참만 있을 때도 찾아서 외움
+                var client = new Rectangle(0, 0, 1280, 720); int now = 143;
+                var f = new MagiFinder { UseMagi = true, UsePar = true, Grab = r =>
+                {
+                    using (var screen = new Bitmap(1280, 720, PixelFormat.Format32bppArgb))
+                    {
+                        using (Graphics g = Graphics.FromImage(screen)) { g.Clear(Color.FromArgb(40, 30, 14)); using (Bitmap z = ParLine(s, black, Point.Empty, now)) using (Bitmap y = Scale(z, 0.62, InterpolationMode.HighQualityBilinear)) g.DrawImage(y, new Rectangle(800, 400, y.Width, y.Height), 0, 0, y.Width, y.Height, GraphicsUnit.Pixel); }
+                        return screen.Clone(r, PixelFormat.Format32bppArgb);
+                    }
+                } };
+                MagiFinder.Got got = null; double t2 = 0; long slow = 0;
+                for (; t2 < 14; t2 += 0.2) { now = 143 - (int)t2; var sw = System.Diagnostics.Stopwatch.StartNew(); got = f.Read(client, At(t2)); slow = Math.Max(slow, sw.ElapsedMilliseconds); if (got.Par >= 0) break; }
+                Check("다른 자리의 파력무참도 찾음", got.Par == now && got.Magi == -1 && f.Learned, got.Par + " (화면 " + now + "), " + t2.ToString("0.0") + "초, 가장 오래 " + slow + "ms");
+            }
+            if (full == null || !File.Exists(full)) return;
+            using (var f0 = new Bitmap(full)) using (Bitmap f = To32(f0))
+            {
+                var rnd = new Random(7); int good = 0, miss = 0, total = 400; var bad = new List<string>();
+                for (int i = 0; i < total; i++)
+                {
+                    int n = rnd.Next(1, 181); var at = new Point(rnd.Next(400, 1130), rnd.Next(60, 780));
+                    using (Bitmap l = ParLine(s, f, at, n)) { int r = ReadPar(l, C0, null, out mate); if (r == n) good++; else if (r < 0) miss++; else bad.Add(n + "→" + r); }
+                }
+                Check("무늬 바닥 위 400번: 틀림 없음", bad.Count == 0, "맞음 " + good + ", 못 읽음 " + miss + ", 틀림 " + string.Join(" ", bad.ToArray()));
+                int ghosts = 0;
+                foreach (Rectangle r in new[] { new Rectangle(0, 18, 960, 822), new Rectangle(960, 18, 900, 822), new Rectangle(200, 860, 1200, 200) })
+                    using (Bitmap c = f.Clone(r, PixelFormat.Format32bppArgb)) for (double z = 1.2; z < 3; z += 0.1) if (ReadPar(c, z, null, out mate) >= 0 || mate >= 0) ghosts++;
+                Check("글자 없는 화면·채팅창에서 헛것 안 봄", ghosts == 0, ghosts.ToString());
+                double cell; Rectangle ar = MagiOcr.Area(new Rectangle(0, 18, 2000, 1070), out cell);
+                using (Bitmap c = f.Clone(ar, PixelFormat.Format32bppArgb))
+                {
+                    var both = new MagiFinder { UsePar = true, Grab = r => c.Clone(new Rectangle(0, 0, c.Width, c.Height), PixelFormat.Format32bppArgb) };
+                    var sw = System.Diagnostics.Stopwatch.StartNew(); MagiFinder.Got g = null; for (int i = 0; i < 20; i++) g = both.Read(new Rectangle(0, 18, 2000, 1070), At(i));
+                    Check("둘 다 켜도 마기 173 그대로", g.Magi == 173 && g.Par == -1, g.Magi + ", 한 번 " + sw.ElapsedMilliseconds / 20 + "ms");
+                }
             }
         }
     }
@@ -219,7 +348,7 @@ class MagiTest
         double[] sizes = a.Length > 2 ? Array.ConvertAll(a[2].Split(','), t => int.Parse(t) / 100.0) : new[] { 0.7, 0.8, 0.9, 1.0, 1.25 };
         Rules();
         if (a.Length > 0) Reading(a[0], a.Length > 1 ? a[1] : null, sizes);
-        if (a.Length > 0) { Party(a[0]); Wide(a[0]); }
+        if (a.Length > 0) { Party(a[0]); Wide(a[0]); ParSkill(a[0], a.Length > 1 ? a[1] : null, sizes); }
         Console.WriteLine(fails == 0 ? "ALL PASS" : fails + " FAIL");
         return fails;
     }
