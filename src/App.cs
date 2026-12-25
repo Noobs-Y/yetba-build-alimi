@@ -2654,7 +2654,7 @@ namespace BuildAlimi
             pic.Close();
             clock.Close();
             killForm.Close();
-            magiBar.Close(); magiNum.Close();
+            magiBar.Close(); magiNum.Close(); magiParty.Close();
             todo.Close();
             skillGrid.Close();
             skillPanel.Close();
