@@ -39,6 +39,29 @@ class CoordTest
                 Check(c[0], p.X == int.Parse(c[1]) && p.Y == int.Parse(c[2]), p.X + "," + p.Y + "  " + log);
             }
         }
+        // 게임의 쿨타임 표시 창(반투명 검은 판)이 좌표 줄 왼쪽을 덮은 경우: 못 읽을 순 있어도 틀리면 안 됨
+        foreach (string[] c in cases)
+        {
+            string f = Path.Combine(samples, c[0]);
+            if (!File.Exists(f)) continue;
+            using (var b = new Bitmap(f))
+            {
+                ExpOcr.ResetIcon(); ExpOcr.Read(b);
+                Rectangle ln = ExpOcr.CoordLine(b.Size);
+                foreach (int dark in new[] { 60, 77, 90 })
+                {
+                    int hit = 0, none = 0, wrong = 0;
+                    for (int cut = 5; cut <= 100; cut += 5)
+                        using (var d = b.Clone(ln, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+                        {
+                            using (Graphics g = Graphics.FromImage(d)) using (var br = new SolidBrush(Color.FromArgb(dark, 0, 0, 0))) g.FillRectangle(br, 0, 0, d.Width * cut / 100, d.Height);
+                            Point q = ExpOcr.ReadCoordLine(d, null);
+                            if (q.X < 0) none++; else if (q.X == int.Parse(c[1]) && q.Y == int.Parse(c[2])) hit++; else wrong++;
+                        }
+                    Check(c[0] + " 왼쪽을 덮음(진하기 " + dark + ")", wrong == 0 && hit >= 17, "맞음 " + hit + "/20, 못 읽음 " + none + ", 틀림 " + wrong);
+                }
+            }
+        }
         // 아이콘을 못 찾은 그림 → 못 읽음
         using (var blank = new Bitmap(400, 200))
         {
