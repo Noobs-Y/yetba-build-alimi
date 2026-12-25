@@ -576,10 +576,51 @@ namespace BuildAlimi
             return new Rectangle(x0, y0, src.Width - x0, y1 - y0);
         }
 
+        // 게임의 쿨타임 표시 창(반투명 검은 판)이 좌표 줄을 일부 덮으면 그쪽 숫자만 어두움 → 못 읽으면 밝기 기준을 낮춰 다시
+        static readonly int[][] CoordBright = { new[] { 170, 140 }, new[] { 135, 112 }, new[] { 110, 90 } };
+
         public static Point ReadCoordLine(Bitmap line, StringBuilder log)
         {
+            Point p = ReadCoordLine(line, log, CoordBright[0][0], CoordBright[0][1]);
+            if (p.X >= 0) return p;
+            Rectangle near = Rectangle.Empty; // 오른쪽 끝 창 테두리가 방해하면 조금씩 잘라 가며 찾음
+            for (int i = 0; i < CoordBright.Length && near.IsEmpty; i++)
+                for (int t = 0; t <= 12 && near.IsEmpty; t += 6)
+                    using (Bitmap part = line.Clone(new Rectangle(0, 0, line.Width * (100 - t) / 100, line.Height), PixelFormat.Format32bppArgb)) near = DigitBand(part, CoordBright[i]);
+            if (near.IsEmpty) return p;
+            // 덮이지 않은 밝은 숫자가 그 오른쪽에 더 있으면 거기까지
+            foreach (Glyph g in Segment(BrightMask(line)))
+                if (Math.Abs(g.Y - near.Y) <= near.Height / 4 && Math.Abs(g.Y + g.H - near.Bottom) <= near.Height / 4 && g.X + g.W > near.Right)
+                    near.Width = Math.Min(line.Width, g.X + g.W + 2) - near.X;
+            using (Bitmap cut = line.Clone(near, PixelFormat.Format32bppArgb))
+                for (int i = 1; i < CoordBright.Length && p.X < 0; i++)
+                {
+                    if (log != null) log.Append(" / 더 어둡게: ");
+                    p = ReadCoordLine(cut, log, CoordBright[i][0], CoordBright[i][1]);
+                }
+            return p;
+        }
+
+        // 밝게 읽힌 숫자들이 놓인 띠 (왼쪽 끝부터 마지막 숫자까지). 창 테두리·윗줄은 빠짐. 숫자가 3개도 안 보이면 Empty
+        static Rectangle DigitBand(Bitmap line, int[] bright)
+        {
+            List<Glyph> gs = Segment(BrightMask(line, bright[0], bright[1]));
+            foreach (Glyph m in gs)
+            {
+                int n = 0, right = 0;
+                foreach (Glyph g in gs)
+                    if (Math.Abs(g.H - m.H) <= Math.Max(1, m.H / 8) && Math.Abs(g.Y - m.Y) <= Math.Max(1, m.H / 8) && g.W <= m.H) { n++; right = Math.Max(right, g.X + g.W); }
+                if (n < 3 || n * 2 <= gs.Count) continue;
+                int pad = Math.Max(1, m.H / 8);
+                return Rectangle.FromLTRB(0, Math.Max(0, m.Y - pad), Math.Min(line.Width, right + pad), Math.Min(line.Height, m.Y + m.H + pad));
+            }
+            return Rectangle.Empty;
+        }
+
+        static Point ReadCoordLine(Bitmap line, StringBuilder log, int max, int green)
+        {
             Point fail = new Point(-1, -1);
-            List<Glyph> gs = Segment(BrightMask(line));
+            List<Glyph> gs = Segment(BrightMask(line, max, green));
             // 창 테두리 같은 조각 제거: 숫자 높이·윗선과 다른 조각
             if (gs.Count > 8)
             {
@@ -614,7 +655,7 @@ namespace BuildAlimi
         }
 
         // 밝은 글씨(흰·노랑)만 켬
-        static bool[,] BrightMask(Bitmap src)
+        static bool[,] BrightMask(Bitmap src, int max = 170, int green = 140)
         {
             int w = src.Width, h = src.Height;
             var m = new bool[w, h];
@@ -626,7 +667,7 @@ namespace BuildAlimi
                 for (int x = 0; x < w; x++)
                 {
                     int i = y * bd.Stride + x * 4;
-                    m[x, y] = Math.Max(px[i + 2], px[i + 1]) > 170 && px[i + 1] > 140;
+                    m[x, y] = Math.Max(px[i + 2], px[i + 1]) > max && px[i + 1] > green;
                 }
             return m;
         }

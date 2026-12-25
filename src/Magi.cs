@@ -464,7 +464,15 @@ namespace BuildAlimi
             locked = true;
         }
 
-        float Em { get { return Math.Max(16f, Math.Min(44f, MainFont.SizeInPoints * Theme.Dpi / 72f)); } }
+        public int Zoom = 100;      // 사용자가 정한 크기(%)
+        float Em { get { return Math.Max(16f, Math.Min(44f, MainFont.SizeInPoints * Theme.Dpi / 72f)) * Zoom / 100f; } }
+        // 크기를 바꿔도 막대 가운데(숫자 왼쪽 가운데)는 제자리
+        public void SetZoom(int z)
+        {
+            if (z == Zoom) return;
+            PointF a = Hold; Zoom = z; PointF b = Hold;
+            if (Moved) Manual = new Point(Manual.X + (int)Math.Round(a.X - b.X), Manual.Y + (int)Math.Round(a.Y - b.Y));
+        }
         public Size FullSize { get { float e = Em; return IsBar ? new Size((int)(e * 11.4f), (int)(e * 2.4f)) : new Size((int)(e * 5f), (int)(e * 5f)); } }
         // 창 안에서 막대 가운데 / 숫자 왼쪽 가운데
         public PointF Hold { get { float e = Em; return IsBar ? new PointF(e * (IsParty || IsPar ? 5.6f : 4.3f), e * 1.2f) : new PointF(e * 0.4f, e * 1.9f); } }
@@ -565,6 +573,10 @@ namespace BuildAlimi
         static readonly Rectangle MCard = new Rectangle(CX, 266, 432, 366);
         readonly ToggleSwitch tMagiVoice = new ToggleSwitch(), tMagiNum = new ToggleSwitch(), tMagiBar = new ToggleSwitch(), tMagiParty = new ToggleSwitch(), tMagiFollow = new ToggleSwitch();
         readonly FxButton magiSecBtn = new FxButton();
+        // 크기 조절: 큰 숫자 / 막대. 누르면 잠깐(2.5초) 미리 보여 줌
+        const int ZoomMin = 50, ZoomMax = 200;
+        int magiNumZoom = 100, magiBarZoom = 100, magiDemo; // magiDemo: 1 = 큰 숫자, 2 = 막대 미리 보는 중
+        readonly System.Windows.Forms.Timer magiDemoEnd = new System.Windows.Forms.Timer { Interval = 2500 };
         readonly MagiTimer magi = new MagiTimer(), magiMate = new MagiTimer(), par = new MagiTimer("파력무참", MagiTimer.ParBarSec), parMate = new MagiTimer("파력무참", MagiTimer.ParBarSec); // 내 마기 / 그룹원 마기 / 내 파력 / 그룹원 파력
         readonly MagiForm magiBar = new MagiForm(true), magiNum = new MagiForm(false), magiParty = new MagiForm(true) { IsParty = true }, parBar = new MagiForm(true) { IsPar = true }, parNum = new MagiForm(false) { IsPar = true }, parParty = new MagiForm(true) { IsPar = true, IsParty = true };
         MagiForm[] MagiForms { get { return new[] { magiBar, magiNum, parBar, parNum, magiParty, parParty }; } }
@@ -584,6 +596,14 @@ namespace BuildAlimi
             tMagiParty.Text = "파티원 것도 막대로 (마기 · 파력)";
             tMagiFollow.Text = "내 캐릭 따라다니기 (숫자 · 막대)";
             magiMove.Tick += delegate { MoveMagi(true); };
+            magiDemoEnd.Tick += delegate { magiDemoEnd.Stop(); magiDemo = 0; UpdateMagi(); };
+            for (int i = 0; i < 4; i++) // [−] 100% [+] 가 큰 숫자 줄과 막대 줄 오른쪽에
+            {
+                bool bar = i >= 2; int add = i % 2 == 0 ? -10 : 10;
+                var z = new FxButton { Text = add < 0 ? "−" : "+" };
+                z.Click += delegate { ZoomMagi(bar, (bar ? magiBarZoom : magiNumZoom) + add); };
+                Put(z, PVoice, MCard.Right - (add < 0 ? 126 : 44), MCard.Y + (bar ? 139 : 109), 28, 26);
+            }
             ToggleSwitch[] ts = { tMagiVoice, tMagiNum, tMagiBar, tMagiParty, tMagiFollow };
             CheckMark[] cs = { cMagi, cPar };
             for (int i = 0; i < cs.Length; i++)
@@ -612,9 +632,32 @@ namespace BuildAlimi
             }
         }
 
+        void ZoomMagi(bool bar, int z)
+        {
+            z = Math.Max(ZoomMin, Math.Min(ZoomMax, z));
+            if (bar) magiBarZoom = z; else magiNumZoom = z;
+            ApplyMagiZoom();
+            magiDemo = bar ? 2 : 1; magiDemoEnd.Stop(); magiDemoEnd.Start();
+            UpdateMagi();
+            Invalidate(Sc(MCard)); SaveSettings();
+        }
+
+        void ApplyMagiZoom()
+        {
+            foreach (MagiForm f in MagiForms)
+            {
+                int z = f.IsBar ? magiBarZoom : magiNumZoom;
+                if (f.Zoom == z) continue;
+                f.SetZoom(z);
+                if (f.Visible) { f.Render(); PlaceMagi(f, false); }
+            }
+        }
+
         void PaintMagiCard(Graphics g)
         {
             PaintCard(g, MCard, "스킬 알림", null);
+            for (int i = 0; i < 2; i++)
+                Theme.DrawText(g, (i == 0 ? magiNumZoom : magiBarZoom) + "%", Theme.F(9f, FontStyle.Bold), Theme.Text, Sc(MCard.Right - 98, MCard.Y + 109 + i * 30, 54, 26), StringAlignment.Center, StringAlignment.Center);
             Theme.DrawText(g, "음성과 큰 숫자: 고른 스킬의 쿨타임이 끝나기 전에 알려요\n막대: 스킬을 쓴 순간부터, 마기는 30초 남으면 금색으로 커져요\n따라다니기를 끄고 [출력창 고정]을 풀면 끌어서 옮길 수 있어요\n파티원 막대: 게임의 쿨타임 표시 설정에서 [줄 고정]과\n[그룹원 쿨타임 표시]를 꼭 켜 주세요 (내 것과 구분하는 데 필요)",
                 Theme.F(8.5f, FontStyle.Regular), Theme.Dim, Sc(MCard.X + 18, MCard.Y + 234, MCard.Width - 36, 96), StringAlignment.Near, StringAlignment.Near);
             Theme.DrawText(g, magiOn ? magiState : !cMagi.Checked && !cPar.Checked ? "알릴 스킬을 골라 주세요" : "꺼짐", Theme.F(9f, FontStyle.Bold), magiOn && (magi.Now(DateTime.Now) >= 0 || par.Now(DateTime.Now) >= 0) ? Theme.Good : Theme.Dim,
@@ -626,6 +669,9 @@ namespace BuildAlimi
 
         void LoadMagi()
         {
+            magiNumZoom = Math.Max(ZoomMin, Math.Min(ZoomMax, cfg.GetInt("MagiNumZoom", 100)));
+            magiBarZoom = Math.Max(ZoomMin, Math.Min(ZoomMax, cfg.GetInt("MagiBarZoom", 100)));
+            ApplyMagiZoom(); // 저장된 자리를 읽기 전에 (자리는 그 크기로 저장돼 있음)
             cMagi.Checked = cfg.Get("MagiUse", "1") == "1";
             cPar.Checked = cfg.Get("ParUse", "1") == "1";
             tMagiVoice.Checked = cfg.Get("MagiVoice", "0") == "1";
@@ -649,6 +695,8 @@ namespace BuildAlimi
 
         void SaveMagi()
         {
+            cfg.Set("MagiNumZoom", magiNumZoom);
+            cfg.Set("MagiBarZoom", magiBarZoom);
             cfg.Set("MagiUse", cMagi.Checked ? "1" : "0");
             cfg.Set("ParUse", cPar.Checked ? "1" : "0");
             cfg.Set("MagiVoice", tMagiVoice.Checked ? "1" : "0");
@@ -686,13 +734,19 @@ namespace BuildAlimi
             foreach (MagiForm f in MagiForms) if (f.Locked != lk) f.Locked = lk;
             DateTime now = DateTime.Now;
             int bar = magi.Bar(now); bool end = bar == 0 && magi.EndMsg(now);
-            ShowMagi(magiBar, tMagiBar.Checked && cMagi.Checked, bar > 0 || end, bar);
+            // 크기 미리보기: 고른 스킬 하나만 (마기지체 먼저)
+            bool dm = cMagi.Checked || !cPar.Checked, db = magiDemo == 2, dn = magiDemo == 1;
+            if (db && dm && bar == 0 && !end) { bar = MagiTimer.BarSec; end = true; }
+            ShowMagi(magiBar, tMagiBar.Checked && cMagi.Checked || db && dm, bar > 0 || end, bar);
             int big = magi.Big(now);
-            ShowMagi(magiNum, tMagiNum.Checked && cMagi.Checked, big > 0, big);
+            if (dn && dm && big == 0) big = magi.AlertSec;
+            ShowMagi(magiNum, tMagiNum.Checked && cMagi.Checked || dn && dm, big > 0, big);
             bar = par.Bar(now); end = bar == 0 && par.EndMsg(now);
-            ShowMagi(parBar, tMagiBar.Checked && cPar.Checked, bar > 0 || end, bar);
+            if (db && !dm && bar == 0 && !end) bar = MagiTimer.ParBarSec;
+            ShowMagi(parBar, tMagiBar.Checked && cPar.Checked || db && !dm, bar > 0 || end, bar);
             big = par.Big(now);
-            ShowMagi(parNum, tMagiNum.Checked && cPar.Checked, big > 0, big);
+            if (dn && !dm && big == 0) big = par.AlertSec;
+            ShowMagi(parNum, tMagiNum.Checked && cPar.Checked || dn && !dm, big > 0, big);
             int mate = magiMate.Bar(now);
             ShowMagi(magiParty, tMagiParty.Checked && cMagi.Checked, mate > 0, mate);
             mate = parMate.Bar(now);
