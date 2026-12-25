@@ -721,6 +721,7 @@ namespace BuildAlimi
             killForm.CaptureVisible = overlay.CaptureVisible;
             if (killForm.Locked != overlay.Locked) killForm.Locked = overlay.Locked; else killForm.Render();
             UpdateKills();
+            SyncMagi();
             todo.MainFont = overlay.MainFont;
             todo.TextColor = overlay.TextColor;
             todo.BgColor = overlay.BgColor;
@@ -1047,7 +1048,7 @@ namespace BuildAlimi
             while (running)
             {
                 Thread.Sleep(100);
-                if (!skillShow) continue;
+                if (!skillShow && !magiFollowOn) continue; // 마기지체 알림도 내 캐릭 자리를 씀
                 Rectangle r;
                 lock (expLock) r = expRegion;
                 if (r.IsEmpty) continue;
@@ -1795,8 +1796,9 @@ namespace BuildAlimi
         // ── 알림 ──
         void PaintVoicePage(Graphics g)
         {
-            PaintHeader(g, "알림", "굴이 바뀔 때 알려 주는 방법");
+            PaintHeader(g, "알림", "굴이 바뀔 때 · 마기지체가 끝날 때 알려 주는 방법");
             PaintCard(g, VCard, "음성 알림", null);
+            PaintMagiCard(g);
         }
 
         protected override void OnMouseDown(MouseEventArgs e)
@@ -2444,6 +2446,7 @@ namespace BuildAlimi
             UpdatePic();
             UpdateClock();
             UpdateKills();
+            UpdateMagi();
             UpdateTodo();
             UpdateSkill();
             InitPet();
@@ -2460,6 +2463,7 @@ namespace BuildAlimi
             new Thread(SkillCoordLoop) { IsBackground = true }.Start();
             new Thread(ShardLoop) { IsBackground = true }.Start();
             new Thread(KillLoop) { IsBackground = true }.Start();
+            new Thread(MagiLoop) { IsBackground = true }.Start();
             new Thread(ExpLoop) { IsBackground = true }.Start(); // 경험치는 모양 비교라 OCR 없이도 동작
             if (JustUpdated)
                 BeginInvoke(new Action(delegate
@@ -2650,6 +2654,7 @@ namespace BuildAlimi
             pic.Close();
             clock.Close();
             killForm.Close();
+            magiBar.Close(); magiNum.Close();
             todo.Close();
             skillGrid.Close();
             skillPanel.Close();

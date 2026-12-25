@@ -94,6 +94,21 @@ namespace BuildAlimi
             return embedded;
         }
 
+        // 지금 말하는 중인지 (Speak 를 부르는 화면 스레드에서만)
+        public static bool Busy
+        {
+            get
+            {
+                try
+                {
+                    var sb = new StringBuilder(64);
+                    if (mciSendString("status " + Alias + " mode", sb, 64, IntPtr.Zero) == 0 && sb.ToString() == "playing") return true;
+                    return tts != null && tts.State == System.Speech.Synthesis.SynthesizerState.Speaking;
+                }
+                catch { return false; }
+            }
+        }
+
         public static void Stop()
         {
             try { mciSendString("close " + Alias, null, 0, IntPtr.Zero); } catch { }

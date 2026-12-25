@@ -784,6 +784,7 @@ namespace BuildAlimi
         void LoadExtras()
         {
             petShow = cfg.Get("PetShow", "1") == "1";
+            LoadMagi();
             tPet.Checked = petShow;
             pet.SleepSec = Math.Max(30, cfg.GetInt("PetSleepSec", 180));
             ytItems.Clear();
@@ -805,6 +806,7 @@ namespace BuildAlimi
         void SaveExtras()
         {
             cfg.Set("PetShow", petShow ? "1" : "0");
+            SaveMagi();
             cfg.Set("YtNewVideo", tYtNewVideo.Checked ? "1" : "0");
             cfg.Set("YtShuffle", tYtShuffle.Checked ? "1" : "0");
             cfg.Set("YtRepeat", tYtRepeat.Checked ? "1" : "0");

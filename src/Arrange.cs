@@ -24,6 +24,7 @@ namespace BuildAlimi
             Put(arrangeBtn, POut, CR - 140, 66, 140, 34);
 
             BuildPetUi();
+            BuildMagiUi();
             BuildYtUi();
         }
 

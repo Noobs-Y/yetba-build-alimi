@@ -182,7 +182,8 @@ namespace BuildAlimi
                             using (var p = TextPath("EXP/h", smallFont, smallPx * 0.85f, new RectangleF(tag.X + smallPx * 0.5f, tag.Y + smallPx * 0.25f, tagW, tag.Height), sf))
                             using (var b = new SolidBrush(Theme.Mix(CB, Color.White, 0.5f))) g.FillPath(b, p);
                             float nx = tag.Right + em * 0.35f;
-                            RectangleF nr = new RectangleF(nx, yRate + (rateH - em * 0.62f * 1.15f) / 2, W - pad - nx, rateH + 4);
+                            // 칸 높이는 글씨 크기에 비례해 넉넉히 (한 줄이 칸보다 크면 줄이 통째로 안 그려짐. 예전 +4px 고정은 큰 글씨에서 숫자가 사라졌음)
+                            RectangleF nr = new RectangleF(nx, yRate + (rateH - em * 0.62f * 1.15f) / 2, W - pad - nx, rateH + Math.Max(4, em * 0.3f));
                             using (var p = TextPath(rate, rateFont, em * 0.62f, nr, sf))
                             {
                                 Color c = Theme.Mix(TextColor, Color.FromArgb(190, 230, 235), 0.5f);
