@@ -42,7 +42,7 @@ $out = "release\옛바빌드알리미.exe"
     "/r:lib\webview2\Microsoft.Web.WebView2.Core.dll" "/r:lib\webview2\Microsoft.Web.WebView2.WinForms.dll" `
     "/resource:obj\Microsoft.Web.WebView2.Core.dll.gz,Microsoft.Web.WebView2.Core.dll.gz" "/resource:obj\Microsoft.Web.WebView2.WinForms.dll.gz,Microsoft.Web.WebView2.WinForms.dll.gz" "/resource:obj\WebView2Loader.dll.gz,WebView2Loader.dll.gz" `
     "/resource:펫\평소.png,pet0.png" "/resource:펫\웃음.png,pet1.png" "/resource:펫\잠.png,pet2.png" "/resource:펫\놀람.png,pet3.png" `
-    src\Ocr.cs src\Theme.cs src\BuildData.cs src\Voice.cs src\Overlay.cs src\MapDigits.cs src\MapNames.cs src\MapNameDefaults.cs src\ExpOcr.cs src\HuntLog.cs src\Shards.cs src\Kills.cs src\ExpOverlay.cs src\StatsForm.cs src\StagePic.cs src\Updater.cs src\Version.cs src\Todo.cs src\Clock.cs src\TodoForm.cs src\SkillRange.cs src\HuntKeys.cs src\AutoFind.cs src\Arrange.cs src\Pet.cs src\YtPlayer.cs src\Youtube.cs src\App.cs
+    src\Ocr.cs src\Theme.cs src\BuildData.cs src\Voice.cs src\Overlay.cs src\MapDigits.cs src\MapNames.cs src\MapNameDefaults.cs src\ExpOcr.cs src\HuntLog.cs src\Shards.cs src\Kills.cs src\Magi.cs src\ExpOverlay.cs src\StatsForm.cs src\StagePic.cs src\Updater.cs src\Version.cs src\Todo.cs src\Clock.cs src\TodoForm.cs src\SkillRange.cs src\HuntKeys.cs src\AutoFind.cs src\Arrange.cs src\Pet.cs src\YtPlayer.cs src\Youtube.cs src\App.cs
 if ($LASTEXITCODE -ne 0) { throw "컴파일 실패" }
 # 갓 만든 exe를 백신이 잠깐 잡고 있으면 압축이 실패함 → 풀릴 때까지 최대 15초 기다림
 for ($i = 0; $i -lt 30; $i++) {
