@@ -147,6 +147,71 @@ class MagiTest
         }
     }
 
+    // 내 것 / 그룹원 것 구분 (회색 선, 줄 고정의 노란 "준비")
+    static void Party(string dir)
+    {
+        Console.WriteLine("[파티원 구분]");
+        var files = new[] { new { F = "마기지체_파티177_174.png", C = 2.8, Me = 177, Mate = 174, Y = 65 }, new { F = "마기지체_파티준비_179.png", C = 2.8, Me = -1, Mate = 179, Y = 47 } };
+        foreach (var t in files)
+            using (var raw = new Bitmap(Path.Combine(dir, t.F))) using (Bitmap s = To32(raw))
+            {
+                foreach (double k in new[] { 1.25, 1.0, 0.9, 0.8, 0.7 }) foreach (double e in new[] { 0.9, 1.0, 1.1 }) using (Bitmap q = Scale(s, k, InterpolationMode.HighQualityBilinear))
+                {
+                    var log = new StringBuilder(); int mate, me = MagiOcr.Read(q, t.C * k * e, log, out mate);
+                    Check(t.F + " 크기 " + k + " 어림 " + e, me == t.Me && mate == t.Mate, me + " / " + mate + (me == t.Me && mate == t.Mate ? "" : "  " + log));
+                }
+                // 선이 안 보여도(배경이 밝을 때) 노란 준비 줄이나 줄 순서로 구분
+                using (Bitmap q = To32(s))
+                {
+                    using (Graphics g = Graphics.FromImage(q)) g.DrawImage(s, new Rectangle(0, t.Y - 2, s.Width, 5), new Rectangle(0, t.Y - 5, s.Width, 2), GraphicsUnit.Pixel);
+                    int mate, me = MagiOcr.Read(q, t.C, null, out mate); Check(t.F + " 선 없이", me == t.Me && mate == t.Mate, me + " / " + mate);
+                }
+                // 선 아래만 = 노란 줄 없이 선만 있는 경우
+                using (Bitmap q = s.Clone(new Rectangle(0, t.Y - 6, s.Width, s.Height - t.Y + 6), PixelFormat.Format32bppArgb))
+                { int mate, me = MagiOcr.Read(q, t.C, null, out mate); Check(t.F + " 선과 파티원 줄만", me == -1 && mate == t.Mate, me + " / " + mate); }
+            }
+        using (var raw = new Bitmap(Path.Combine(dir, "마기지체_159.png"))) using (Bitmap s = To32(raw)) { int mate, me = MagiOcr.Read(s, C0, null, out mate); Check("나만 쓰면 파티원 없음", me == 159 && mate == -1, me + " / " + mate); }
+    }
+
+    // 표시 창을 넓게 쓰거나 다른 자리에 두는 사람
+    static void Wide(string dir)
+    {
+        Console.WriteLine("[넓은 배치 · 다른 자리]");
+        using (var raw = new Bitmap(Path.Combine(dir, "마기지체_넓은25.png"))) using (Bitmap s = To32(raw))
+        {
+            foreach (double k in new[] { 1.0, 1.1, 1.2 }) foreach (double e in new[] { 0.9, 1.0, 1.1 }) using (Bitmap q = Scale(s, k, InterpolationMode.HighQualityBicubic))
+            { var log = new StringBuilder(); int mate, v = MagiOcr.Read(q, 1.47 * k * e, log, out mate); Check("넓은 25초 크기 " + k + " 어림 " + e, v == 25 && mate == -1, v + " / " + mate + "  " + log); }
+            // 다른 자리에 둔 화면 전체를 흉내: 25 → 24 → 23 (숫자 칸을 옮겨 그림)
+            var client = new Rectangle(100, 50, 1280, 720); int now = 25; bool frozen = true; int grabs = 0;
+            using (var screen = new Bitmap(1400, 800, PixelFormat.Format32bppArgb))
+            {
+                Action draw = delegate
+                {
+                    using (Graphics g = Graphics.FromImage(screen))
+                    {
+                        g.Clear(Color.FromArgb(60, 38, 14)); g.DrawImage(s, new Rectangle(900, 300, s.Width, s.Height), 0, 0, s.Width, s.Height, GraphicsUnit.Pixel);
+                        if (now != 25)
+                        {
+                            g.FillRectangle(new SolidBrush(Color.FromArgb(60, 38, 14)), 900 + 286, 300 + 32, 11, 18);
+                            string[] r = D[now % 10].Split(' ');
+                            for (int j = 0; j < 10; j++) for (int i = 0; i < 5; i++) if (r[j][i] == '#') { g.SmoothingMode = SmoothingMode.AntiAlias; g.FillRectangle(Brushes.White, 900 + 288.4f + i * 1.47f, 300 + 33.6f + j * 1.47f, 1.55f, 1.55f); }
+                        }
+                    }
+                };
+                draw();
+                var f = new MagiFinder { Grab = r => { grabs++; return screen.Clone(r, PixelFormat.Format32bppArgb); } };
+                int mate, got = -1; double t = 0; long slow = 0;
+                for (; t < 12; t += 0.2) { var sw = System.Diagnostics.Stopwatch.StartNew(); got = f.Read(client, At(t), out mate); slow = Math.Max(slow, sw.ElapsedMilliseconds); if (got >= 0) break; }
+                Check("멈춘 글자(채팅 등)는 안 믿음", got < 0 && f.Spot.IsEmpty, got + ", 가장 오래 " + slow + "ms");
+                frozen = false; double start = t; got = -1;
+                for (; t < start + 12; t += 0.2) { int want = 25 - (int)(t - start); if (want != now) { now = want; draw(); } got = f.Read(client, At(t), out mate); if (got >= 0) break; }
+                Check("줄어드는 글자는 자리를 외움", got == now && f.Learned && !f.Spot.IsEmpty, got + " (화면 " + now + "), " + (t - start).ToString("0.0") + "초 걸림, " + f.Spot + " 점 " + f.SpotCell.ToString("0.00"));
+                bool same = true; for (int i = 0; i < 10; i++) { now = 22 - i; if (now < 20) break; draw(); t += 1; int g2 = f.Read(client, At(t), out mate); if (g2 != now) { same = false; Console.WriteLine("     " + now + "→" + g2); } }
+                Check("그 뒤로는 바로 읽음", same && !frozen, "");
+            }
+        }
+    }
+
     static int Main(string[] a)
     {
         Console.OutputEncoding = Encoding.UTF8;
@@ -154,6 +219,7 @@ class MagiTest
         double[] sizes = a.Length > 2 ? Array.ConvertAll(a[2].Split(','), t => int.Parse(t) / 100.0) : new[] { 0.7, 0.8, 0.9, 1.0, 1.25 };
         Rules();
         if (a.Length > 0) Reading(a[0], a.Length > 1 ? a[1] : null, sizes);
+        if (a.Length > 0) { Party(a[0]); Wide(a[0]); }
         Console.WriteLine(fails == 0 ? "ALL PASS" : fails + " FAIL");
         return fails;
     }
