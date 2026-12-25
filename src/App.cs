@@ -1796,7 +1796,7 @@ namespace BuildAlimi
         // ── 알림 ──
         void PaintVoicePage(Graphics g)
         {
-            PaintHeader(g, "알림", "굴이 바뀔 때 · 마기지체가 끝날 때 알려 주는 방법");
+            PaintHeader(g, "알림", "굴이 바뀔 때 · 스킬이 끝날 때 알려 주는 방법");
             PaintCard(g, VCard, "음성 알림", null);
             PaintMagiCard(g);
         }
@@ -2654,7 +2654,7 @@ namespace BuildAlimi
             pic.Close();
             clock.Close();
             killForm.Close();
-            magiBar.Close(); magiNum.Close(); magiParty.Close();
+            foreach (MagiForm f in MagiForms) f.Close();
             todo.Close();
             skillGrid.Close();
             skillPanel.Close();

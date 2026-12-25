@@ -9,7 +9,7 @@ using System.Threading;
 
 namespace BuildAlimi
 {
-    // ── 게임 화면 왼쪽 위 "마기지체   159초" 줄 읽기 (OCR 안 씀, 게임 글꼴 점 그림과 비교) ──
+    // ── 게임 화면 왼쪽 위 "마기지체   159초" 줄 ("파력무참 179초"도) 읽기 (OCR 안 씀, 게임 글꼴 점 그림과 비교) ──
     //   마기지체 = 마기 쿨타임(180초). 다른 마법(노도성황·만파지독…)도 같이 걸리면 줄이 여러 개라, 어느 줄이든 이름을 찾아 읽음
     //   숫자는 오른쪽에 맞춰 찍힘: 이름 첫 점에서 62·68·74칸째에 백·십·일의 자리, 80칸째에 "초" (2026-12-25 캡처로 잼)
     //   하나라도 애매하면 못 읽은 것(-1)으로 봄
@@ -31,7 +31,23 @@ namespace BuildAlimi
         static readonly string[] UnitRows = {
             "....###...", "..........", "..#######.", ".....#....", "....#.#...", "...#...#..",
             ".##.....#.", ".....#....", ".....#....", "##########", ".........." }; // "초"
-        const int UnitCol = 80, OneCol = 74, Pitch = 6;
+        // "파력무참" (쿨타임 180초, 지속 45초). 2026-12-26 캡처에서 뽑음
+        static readonly string[] ParRows = {
+            "#######.#...#####...#....########.....###...#..",
+            "........#.......#.###....#......#...........#..",
+            ".#..#...#...#####...#....#......#...#######.#..",
+            ".#..#...#...#.....###....#......#......#....###",
+            ".#..#...#...#.......#....########.....#.#...#..",
+            ".#..#...###.######..#...............##...##.#..",
+            ".#..#...#......................................",
+            ".#..#...#....########...##########...########..",
+            ".#..#...#...........#........#.......#......#..",
+            "#######.#...........#........#.......#......#..",
+            "........#...........#........#.......########.." };
+        const int Pitch = 6;
+
+        // 읽을 스킬. Stem = 찾기 시작하는 첫 글자 세로획이 있는 칸과 길이, Unit = 이름 첫 점에서 "초"까지 칸 수 (일의 자리는 그 6칸 앞)
+        public class Skill { public string Name; internal bool[,] T; internal int Stem, StemLen, Unit; }
         const float MaxName = 0.34f, MaxBlock = 0.42f, MaxDigit = 0.36f, MaxDoubt = 0.42f, MaxUnit = 0.40f, MaxBlank = 0.08f;
 
         static bool[,] Make(string[] rows)
@@ -40,11 +56,13 @@ namespace BuildAlimi
             for (int y = 0; y < 11 && y < rows.Length; y++) for (int x = 0; x < rows[y].Length; x++) m[x, y] = rows[y][x] == '#';
             return m;
         }
-        static readonly bool[,] name = Make(NameRows), unit = Make(UnitRows);
+        static readonly bool[,] unit = Make(UnitRows);
+        public static readonly Skill Magi = new Skill { Name = "마기지체", T = Make(NameRows), Stem = 0, StemLen = 10, Unit = 80 };
+        public static readonly Skill Par = new Skill { Name = "파력무참", T = Make(ParRows), Stem = 8, StemLen = 11, Unit = 80 };
         static readonly bool[][,] digits = Array.ConvertAll(ShardOcr.DigitRows, s => Make(s.Split(' ')));
 
         // 흰 글씨 진하기 0~1 을 미리 더해 둔 표 (네모 평균을 바로 구함)
-        class Ink
+        internal class Ink
         {
             public int W, H; public float[] V; double[] S;
             public Ink(Bitmap b, int lo, int hi, bool yellow = false) // yellow = 노란 글씨도 (파랑을 안 봄)
@@ -75,6 +93,19 @@ namespace BuildAlimi
                 return (S[a] * (1 - fx) + S[a + 1] * fx) * (1 - fy) + (S[b] * (1 - fx) + S[b + 1] * fx) * fy;
             }
             public float Avg(double x, double y, double w, double h) { return (float)((Sum(x + w, y + h) - Sum(x, y + h) - Sum(x + w, y) + Sum(x, y)) / (w * h)); }
+        }
+
+        // 캡처 한 장. 스킬을 여러 개 읽어도 진하기 표는 한 번만 만듦
+        public class Shot
+        {
+            internal readonly Bitmap B; readonly Dictionary<int, Ink> made = new Dictionary<int, Ink>();
+            public Shot(Bitmap b) { B = b; }
+            internal Ink Get(int lo, int hi, bool yellow)
+            {
+                Ink k; int key = lo * 1000 + hi * 2 + (yellow ? 1 : 0);
+                if (!made.TryGetValue(key, out k)) made[key] = k = new Ink(B, lo, hi, yellow);
+                return k;
+            }
         }
 
         // 점 그림과의 차이 (0 = 똑같음). worst = 가로 토막 중 가장 큰 차이
@@ -109,7 +140,7 @@ namespace BuildAlimi
         static readonly int[][] Inks = { new[] { 150, 230 }, new[] { 100, 210 }, new[] { 60, 150 } };
         const double SmallCell = 2.1;
 
-        public class Row { public double X, Y, C, U = UnitCol; public int V; } // U = "초"가 있는 칸 (표시 창 너비에 따라 다름)
+        public class Row { public double X, Y, C, U; public int V; } // U = "초"가 있는 칸 (표시 창 너비에 따라 다름)
 
         // 내 마기지체 남은 초. 줄이 없거나 애매하면 -1
         public static int Read(Bitmap src, double cell, StringBuilder log) { int party; return Read(src, cell, log, out party); }
@@ -117,16 +148,18 @@ namespace BuildAlimi
         // party = 그룹원 마기지체 (여러 명이면 가장 많이 남은 것), 없으면 -1
         public static int Read(Bitmap src, double cell, StringBuilder log, out int party) { List<Row> rows; return Read(src, cell, log, out party, out rows); }
 
-        public static int Read(Bitmap src, double cell, StringBuilder log, out int party, out List<Row> rows)
+        public static int Read(Bitmap src, double cell, StringBuilder log, out int party, out List<Row> rows) { return Read(new Shot(src), Magi, cell, log, out party, out rows); }
+
+        public static int Read(Shot shot, Skill sk, double cell, StringBuilder log, out int party, out List<Row> rows)
         {
-            party = -1; rows = new List<Row>();
+            Bitmap src = shot.B; party = -1; rows = new List<Row>();
             if (src == null || src.Width < 40 || src.Height < 12) return -1;
             for (int i = 0; i < Inks.Length; i++)
             {
                 if (i == 2 && cell > SmallCell) break;
                 // 다 읽었으면 끝. 못 읽은 줄이 있거나 내 줄이 안 보이면 다음 기준으로 한 번 더
                 if (rows.Count > 0 && !rows.Exists(r => r.V < 0) && !LineAbove(src, rows[0])) break;
-                foreach (Row q in Scan(new Ink(src, Inks[i][0], Inks[i][1]), cell, src.Height, log))
+                foreach (Row q in Scan(shot.Get(Inks[i][0], Inks[i][1], false), sk, cell, src.Height, log))
                 {
                     Row same = rows.Find(r => Math.Abs(r.Y - q.Y) < 6 * r.C);
                     if (same == null) rows.Add(q); else if (same.V < 0) { same.V = q.V; same.U = q.U; }
@@ -134,19 +167,19 @@ namespace BuildAlimi
                 rows.Sort((l, r) => l.Y.CompareTo(r.Y));
             }
             if (rows.Count == 0) return -1;
-            // 내 마기지체는 하나뿐이라 둘째 줄부터는 그룹원 것. 첫 줄은 위에 선이나 노란 "마기지체 준비"가 있으면 그룹원 것
+            // 내 것은 하나뿐이라 둘째 줄부터는 그룹원 것. 첫 줄은 위에 선이나 노란 "…준비"가 있으면 그룹원 것
             Row top = rows[0];
-            bool mine = !LineAbove(src, top) && (top.Y < 8 * top.C || Scan(cell > SmallCell ? new Ink(src, 150, 230, true) : new Ink(src, 60, 150, true), cell, (int)(top.Y - 6 * top.C), null).Count == 0);
+            bool mine = !LineAbove(src, top) && (top.Y < 8 * top.C || Scan(cell > SmallCell ? shot.Get(150, 230, true) : shot.Get(60, 150, true), sk, cell, (int)(top.Y - 6 * top.C), null).Count == 0);
             if (log != null) log.Append(mine ? " 첫 줄 = 나; " : " 첫 줄 = 그룹원; ");
             for (int i = mine ? 1 : 0; i < rows.Count; i++) party = Math.Max(party, rows[i].V);
             return mine ? top.V : -1;
         }
 
-        // 화면 아무 데서나 "마기지체" 글자를 찾음 (숫자는 안 읽어도 됨)
-        public static List<Row> Find(Bitmap src, double cell)
+        // 화면 아무 데서나 스킬 이름을 찾음 (숫자는 안 읽어도 됨)
+        public static List<Row> Find(Shot shot, Skill sk, double cell)
         {
             var r = new List<Row>();
-            for (int i = 0; i < Inks.Length && r.Count == 0 && (i < 2 || cell <= SmallCell); i++) r = Scan(new Ink(src, Inks[i][0], Inks[i][1]), cell, src.Height, null);
+            for (int i = 0; i < Inks.Length && r.Count == 0 && (i < 2 || cell <= SmallCell); i++) r = Scan(shot.Get(Inks[i][0], Inks[i][1], false), sk, cell, shot.B.Height, null);
             return r;
         }
 
@@ -176,25 +209,29 @@ namespace BuildAlimi
             return false;
         }
 
-        // yMax 위에서 시작하는 "마기지체" 줄을 모두 찾음 (V = 초, 못 읽었으면 -1)
-        static List<Row> Scan(Ink im, double cell, int yMax, StringBuilder log)
+        // yMax 위에서 시작하는 그 스킬 줄을 모두 찾음 (V = 초, 못 읽었으면 -1)
+        static List<Row> Scan(Ink im, Skill sk, double cell, int yMax, StringBuilder log)
         {
             var rows = new List<Row>();
-            int lo = (int)Math.Floor(cell * 0.85 * 10) - 1, hi = (int)Math.Ceiling(cell * 1.18 * 10) + 1;
+            int lo = (int)Math.Floor(cell * 0.85 * sk.StemLen) - 1, hi = (int)Math.Ceiling(cell * 1.18 * sk.StemLen) + 1; int left = sk == Par ? (int)(cell * 1.5) : 0;
             for (int y = 0; y < im.H - lo && y < yMax; y++)
             {
                 if (rows.Count > 0 && y < rows[rows.Count - 1].Y + 11 * rows[rows.Count - 1].C) continue; // 찾은 줄은 건너뜀
                 for (int x = 0; x < im.W; x++)
                 {
-                    // "마"의 왼쪽 세로획: 위와 왼쪽이 비어 있고 10점 길이
-                    if (im.At(x, y) < 0.5f || im.At(x, y - 1) >= 0.5f || im.At(x - 1, y) >= 0.5f) continue;
+                    // "마"의 왼쪽 세로획(10점) / "파"의 ㅏ 세로획(11점): 위와 왼쪽이 비어 있음
+                    if (im.At(x, y) < 0.5f || im.At(x, y - 1) >= 0.5f || im.At(x - 1, y + left) >= (sk == Par ? 0.8f : 0.5f)) continue; // ㅏ 는 두 픽셀에 걸쳐 흐릴 수 있어 느슨하게
                     int n = 1; while (n <= hi && im.At(x, y + n) >= 0.5f) n++;
                     if (n < lo || n > hi) continue;
-                    double c = n / 10.0;
-                    if (im.Avg(x + 4.8 * c, y, 1.2 * c, 10 * c) < 0.35f || im.Avg(x + 7.8 * c, y, 1.2 * c, 11 * c) < 0.35f || im.Avg(x + 1.4 * c, y + 1.5 * c, 3.2 * c, 7 * c) > 0.25f) continue;
-                    var row = new Row(); int v = ReadLine(im, x, y, c, log, row);
+                    double c = n / (double)sk.StemLen, x0 = x - sk.Stem * c;
+                    if (sk == Par)
+                    {
+                        if (im.Avg(x0, y, 7 * c, 1.2 * c) < 0.2f || im.Avg(x0, y + 8.9 * c, 7 * c, 1.2 * c) < 0.2f || im.Avg(x + 1.2 * c, y + 4.9 * c, 1.8 * c, 1.2 * c) < 0.18f || im.Avg(x0 + 5.3 * c, y + 1.5 * c, 2.2 * c, 7 * c) > 0.25f) continue;
+                    }
+                    else if (im.Avg(x + 4.8 * c, y, 1.2 * c, 10 * c) < 0.35f || im.Avg(x + 7.8 * c, y, 1.2 * c, 11 * c) < 0.35f || im.Avg(x + 1.4 * c, y + 1.5 * c, 3.2 * c, 7 * c) > 0.25f) continue;
+                    var row = new Row(); int v = ReadLine(im, sk, x0, y, c, log, row);
                     if (v == NotMagi) continue;
-                    row.X = x; row.Y = y; row.C = c; row.V = v; rows.Add(row);
+                    row.X = x0; row.Y = y; row.C = c; row.V = v; rows.Add(row);
                     break;
                 }
             }
@@ -202,7 +239,7 @@ namespace BuildAlimi
         }
         const int NotMagi = -2;
 
-        static int ReadLine(Ink im, double x0, double y0, double c0, StringBuilder log, Row row)
+        static int ReadLine(Ink im, Skill sk, double x0, double y0, double c0, StringBuilder log, Row row)
         {
             float best = 9, block = 9; double bx = x0, by = y0, bc = c0;
             for (int pass = 0; pass < 2; pass++)
@@ -211,7 +248,7 @@ namespace BuildAlimi
                 for (int ic = -4; ic <= 3; ic++) for (int ix = -2; ix <= 2; ix++) for (int iy = -2; iy <= 2; iy++)
                 {
                     float w; double c = cc * (1 + ic * f), px = cx + ix * step * cc, py = cy + iy * step * cc;
-                    float d = Diff(im, px, py, c, name, 4, out w);
+                    float d = Diff(im, px, py, c, sk.T, 4, out w);
                     if (d < best) { best = d; block = w; bx = px; by = py; bc = c; }
                 }
                 if (best > 0.6f) break;
@@ -219,10 +256,10 @@ namespace BuildAlimi
             if (log != null) log.Append("이름 " + best.ToString("0.00") + "/" + block.ToString("0.00") + " 점 " + bc.ToString("0.00"));
             if (best > MaxName || block > MaxBlock) { if (log != null) log.Append(" 아님; "); return NotMagi; }
 
-            double ax, ay;
-            float u = Best(im, bx + UnitCol * bc, by, bc, unit, out ax, out ay);
+            double ax, ay; row.U = sk.Unit;
+            float u = Best(im, bx + sk.Unit * bc, by, bc, unit, out ax, out ay);
             if (log != null) log.Append(" 초 " + u.ToString("0.00"));
-            double one = OneCol; // 일의 자리 칸
+            double one = sk.Unit - Pitch; // 일의 자리 칸
             if (u > MaxUnit)
             {
                 // 표시 창을 넓게 쓰는 사람: "초"가 더 오른쪽 끝에 있음
@@ -291,58 +328,80 @@ namespace BuildAlimi
         public Size SpotClient;     // 그때 게임 화면 크기. 달라지면 다시 찾음
         public double SpotCell;
         public bool Learned;        // 방금 새로 외움 (저장하라는 표시, 읽어 간 쪽에서 비움)
-        Rectangle cand; double candCell; int candV; DateTime candAt = DateTime.MinValue;
+        public volatile bool UseMagi = true, UsePar; // 읽을 스킬 (화면 스레드에서 바꿈)
+
+        // 한 번 읽은 것 (-1 = 안 보임). Mate = 그룹원 마기지체, ParMate = 그룹원 파력무참
+        public class Got { public int Magi = -1, Mate = -1, Par = -1, ParMate = -1; public bool Seen { get { return Magi >= 0 || Mate >= 0 || Par >= 0 || ParMate >= 0; } } }
+
+        Rectangle cand; double candCell; Got candV; DateTime candAt = DateTime.MinValue;
         int tile; DateTime hit = DateTime.MinValue, tileAt = DateTime.MinValue;
 
-        int ReadAt(Rectangle r, double cell, out int mate)
+        Got ReadAt(Rectangle r, double cell)
         {
-            mate = -1; if (r.Width < 40 || r.Height < 12) return -1;
-            using (Bitmap b = Grab(r)) return MagiOcr.Read(b, cell, null, out mate);
+            var g = new Got(); if (r.Width < 40 || r.Height < 12) return g;
+            List<MagiOcr.Row> rows;
+            using (Bitmap b = Grab(r))
+            {
+                var shot = new MagiOcr.Shot(b);
+                if (UseMagi) g.Magi = MagiOcr.Read(shot, MagiOcr.Magi, cell, null, out g.Mate, out rows);
+                if (UsePar) g.Par = MagiOcr.Read(shot, MagiOcr.Par, cell, null, out g.ParMate, out rows);
+            }
+            return g;
         }
 
-        public int Read(Rectangle client, DateTime now, out int mate)
+        static bool Falls(int n, int before, double gap) { return n >= 0 && n < before && before - n <= gap + 1.6; }
+
+        public Got Read(Rectangle client, DateTime now)
         {
-            double cell; Rectangle area = MagiOcr.Area(client, out cell); int v = -1; mate = -1;
+            double cell; Rectangle area = MagiOcr.Area(client, out cell); var v = new Got();
             bool spot = !Spot.IsEmpty && SpotClient == client.Size;
-            if (spot) { Rectangle r = Spot; r.Offset(client.Location); v = ReadAt(r, SpotCell, out mate); }
-            if (v < 0 && mate < 0 && (!spot || (now - hit).TotalSeconds > 2)) v = ReadAt(area, cell, out mate);
-            if (v >= 0 || mate >= 0) { hit = now; cand = Rectangle.Empty; return v; }
+            if (spot) { Rectangle r = Spot; r.Offset(client.Location); v = ReadAt(r, SpotCell); }
+            if (!v.Seen && (!spot || (now - hit).TotalSeconds > 2)) v = ReadAt(area, cell);
+            if (v.Seen) { hit = now; cand = Rectangle.Empty; return v; }
             if ((now - hit).TotalSeconds < 3) return v; // 잠깐 가려진 것일 수 있음
 
             if (!cand.IsEmpty)
             {
-                Rectangle r = cand; r.Offset(client.Location); int m, n = ReadAt(r, candCell, out m); n = Math.Max(n, m);
+                Rectangle r = cand; r.Offset(client.Location); Got n = ReadAt(r, candCell);
                 double gap = (now - candAt).TotalSeconds;
-                if (n >= 0 && n < candV && candV - n <= gap + 1.6)
+                if (Falls(n.Magi, candV.Magi, gap) || Falls(n.Mate, candV.Mate, gap) || Falls(n.Par, candV.Par, gap) || Falls(n.ParMate, candV.ParMate, gap))
                 {
                     Spot = cand; SpotClient = client.Size; SpotCell = candCell; Learned = true; hit = now; cand = Rectangle.Empty;
-                    return ReadAt(r, SpotCell, out mate);
+                    return n;
                 }
-                if (gap < 2.5) return -1;
+                if (gap < 2.5) return v;
                 cand = Rectangle.Empty;
             }
-            if ((now - tileAt).TotalSeconds < (spot ? 1 : 0.35)) return -1;
+            if ((now - tileAt).TotalSeconds < (spot ? 1 : 0.35)) return v;
             tileAt = now; int i = tile; tile = (tile + 1) % 6;
             int tw = client.Width / 3, th = client.Height / 2, ow = (int)(cell * 60), oh = (int)(cell * 16);
             var t = new Rectangle(client.X + i % 3 * tw, client.Y + i / 3 * th, tw + ow, th + oh); t.Intersect(client);
-            List<MagiOcr.Row> rows; using (Bitmap b = Grab(t)) rows = MagiOcr.Find(b, cell);
+            var rows = new List<MagiOcr.Row>();
+            using (Bitmap b = Grab(t))
+            {
+                var shot = new MagiOcr.Shot(b);
+                if (UseMagi) rows.AddRange(MagiOcr.Find(shot, MagiOcr.Magi, cell));
+                if (UsePar) rows.AddRange(MagiOcr.Find(shot, MagiOcr.Par, cell));
+            }
             foreach (MagiOcr.Row q in rows)
             {
                 double c = q.C;
                 Rectangle r = Rectangle.FromLTRB((int)(t.X + q.X - 5 * c), (int)(t.Y + q.Y - 160 * c), (int)(t.X + q.X + 240 * c), (int)(t.Y + q.Y + 170 * c)); r.Intersect(client);
-                int m, n = ReadAt(r, c, out m); n = Math.Max(n, m);
-                if (n < 0) continue;
+                Got n = ReadAt(r, c);
+                if (!n.Seen) continue;
                 r.Offset(-client.X, -client.Y); cand = r; candCell = c; candV = n; candAt = now; break;
             }
-            return -1;
+            return v;
         }
     }
 
-    // ── 마기지체 남은 시간 (화면 스레드에서만 사용) ──
-    //   쿨타임 180초가 뜨는 순간부터 90초 = 마기 지속시간. 막대 숫자는 게임 초 − 90 이라 어긋나지 않음
+    // ── 스킬 남은 시간 (화면 스레드에서만 사용) ──
+    //   쿨타임 180초가 뜨는 순간부터 마기 90초 / 파력무참 45초가 지속시간. 막대 숫자는 게임 초 − 90(파력은 − 135)이라 어긋나지 않음
     public class MagiTimer
     {
-        public const int BarSec = 90, HotSec = 30, RedSec = 3;
+        public const int CoolSec = 180, BarSec = 90, HotSec = 30, ParBarSec = 45, RedSec = 3;
+        readonly string name; readonly int dur, off; // off = 지속이 끝날 때 쿨타임에 남은 초
+        public MagiTimer(string name = "마기지체", int dur = BarSec) { this.name = name; this.dur = dur; off = CoolSec - dur; }
         const double KeepSec = 2, EndMsgSec = 2.5; // 글자가 잠깐 안 보여도 2초는 이어 감
         public int AlertSec = 10;
         public string Say;      // 말할 것 (읽어 간 쪽에서 비움)
@@ -367,10 +426,10 @@ namespace BuildAlimi
         void Accept(int v, DateTime now)
         {
             int prev = sec; sec = v; seen = now; cand = -1;
-            if (v > BarSec) endAt = DateTime.MinValue;
-            else if (prev > BarSec) { endAt = now; SayEnd = true; }
+            if (v > off) endAt = DateTime.MinValue;
+            else if (prev > off) { endAt = now; SayEnd = true; }
             if (v > AlertSec) armed = true;
-            else if (v > 0 && armed) { armed = false; Say = "마기지체 " + v + "초"; }
+            else if (v > 0 && armed) { armed = false; Say = name + " " + v + "초"; }
         }
 
         // 지금 남은 초 (안 보이면 -1)
@@ -380,18 +439,18 @@ namespace BuildAlimi
             double gap = (now - seen).TotalSeconds;
             return gap > KeepSec ? -1 : Math.Max(0, sec - (int)gap);
         }
-        // 마기 지속시간 막대에 남은 초 (0 = 막대 없음)
-        public int Bar(DateTime now) { int s = Now(now); return s > BarSec ? Math.Min(BarSec, s - BarSec) : 0; }
+        // 지속시간 막대에 남은 초 (0 = 막대 없음)
+        public int Bar(DateTime now) { int s = Now(now); return s > off ? Math.Min(dur, s - off) : 0; }
         public bool EndMsg(DateTime now) { double t = (now - endAt).TotalSeconds; return t >= 0 && t < EndMsgSec; }
         // 큰 숫자 (0 = 없음)
         public int Big(DateTime now) { int s = Now(now); return s > 0 && s <= AlertSec ? s : 0; }
     }
 
-    // 90초 막대 창 / 큰 숫자 창. 창 크기는 늘 같고(하이라이트돼도 자리가 안 흔들리게) 고정을 풀면 끌어서 옮김
+    // 지속시간 막대 창 / 큰 숫자 창. 창 크기는 늘 같고(하이라이트돼도 자리가 안 흔들리게) 고정을 풀면 끌어서 옮김
     class MagiForm : OverlayForm
     {
-        public bool IsBar, IsParty; // IsParty = 그룹원 것 (파란 막대)
-        public int Value = -1;      // 막대: 남은 초(0 = "마기 지속 끝!"), 큰 숫자: 남은 초
+        public bool IsBar, IsParty, IsPar; // IsParty = 그룹원 것, IsPar = 파력무참 (보라 막대, 왼쪽에 "력". 그룹원 것도 똑같이 "력"), 그룹원 마기 = 파란 막대 "파티"
+        public int Value = -1;      // 막대: 남은 초(0 = "지속 끝!"), 큰 숫자: 남은 초
         public bool Sample;         // 고정 해제 중 자리 잡기용 견본
         public bool Moved, Placing; // 사용자가 끌어서 옮겼는지
         public Point Manual;        // 끌어서 정한 자리 (따라다니는 동안에도 기억)
@@ -408,7 +467,7 @@ namespace BuildAlimi
         float Em { get { return Math.Max(16f, Math.Min(44f, MainFont.SizeInPoints * Theme.Dpi / 72f)); } }
         public Size FullSize { get { float e = Em; return IsBar ? new Size((int)(e * 11.4f), (int)(e * 2.4f)) : new Size((int)(e * 5f), (int)(e * 5f)); } }
         // 창 안에서 막대 가운데 / 숫자 왼쪽 가운데
-        public PointF Hold { get { float e = Em; return IsBar ? new PointF(e * (IsParty ? 5.6f : 4.3f), e * 1.2f) : new PointF(e * 0.4f, e * 1.9f); } }
+        public PointF Hold { get { float e = Em; return IsBar ? new PointF(e * (IsParty || IsPar ? 5.6f : 4.3f), e * 1.2f) : new PointF(e * 0.4f, e * 1.9f); } }
 
         protected override void RenderCore()
         {
@@ -428,7 +487,7 @@ namespace BuildAlimi
                         using (var b = new SolidBrush(Color.FromArgb(70, 0, 0, 0))) Theme.FillRound(g, r, em * 0.4f, b);
                         using (var p = new Pen(Color.FromArgb(170, 255, 255, 255), 1f) { DashStyle = DashStyle.Dash }) Theme.StrokeRound(g, r, em * 0.4f, p);
                     }
-                    if (Sample) Txt(g, sf, IsParty ? "파티원 막대 자리" : IsBar ? "마기 막대 자리" : "큰 숫자 자리", em * (IsBar ? 0.95f : 0.68f), full.Width / 2f, full.Height / 2f, true, Color.FromArgb(200, 205, 215));
+                    if (Sample) Txt(g, sf, IsParty ? (IsPar ? "파티원 파력 막대 자리" : "파티원 마기 막대 자리") : IsBar ? (IsPar ? "파력 막대 자리" : "마기 막대 자리") : IsPar ? "파력 숫자 자리" : "마기 숫자 자리", em * (IsBar ? 0.95f : 0.68f), full.Width / 2f, full.Height / 2f, true, Color.FromArgb(200, 205, 215));
                     else if (IsBar) DrawBar(g, sf, em, Value); else if (Value > 0) DrawNumber(g, sf, em, Value);
                 }
                 if (DebugSavePath != null) { bmp.Save(DebugSavePath, ImageFormat.Png); DebugSavePath = null; }
@@ -451,8 +510,8 @@ namespace BuildAlimi
         void DrawBar(Graphics g, StringFormat sf, float em, int v)
         {
             PointF a = Hold;
-            if (v <= 0) { Txt(g, sf, "마기 지속 끝!", em * 1.15f, a.X, a.Y, true, Theme.Gold); return; }
-            bool hot = !IsParty && v <= MagiTimer.HotSec;
+            if (v <= 0) { Txt(g, sf, IsPar ? "파력 지속 끝!" : "마기 지속 끝!", em * 1.15f, a.X, a.Y, true, Theme.Gold); return; }
+            bool hot = !IsParty && !IsPar && v <= MagiTimer.HotSec; // 금색 강조는 내 마기만 (파력은 사용자가 필요 없다고 함)
             float w = em * (hot ? 7f : 5.5f), h = em * (hot ? 0.92f : IsParty ? 0.45f : 0.6f);
             var bar = new RectangleF(a.X - w / 2, a.Y - h / 2, w, h);
             if (hot)
@@ -464,61 +523,88 @@ namespace BuildAlimi
             RectangleF back = RectangleF.Inflate(bar, em * 0.14f, em * 0.14f);
             using (var b = new SolidBrush(Color.FromArgb(225, 0, 0, 0))) Theme.FillRound(g, back, back.Height / 2, b);
             using (var p = new Pen(hot ? Color.FromArgb(255, 255, 235, 150) : Color.FromArgb(120, 255, 255, 255), hot ? Math.Max(2f, em * 0.1f) : 1f)) Theme.StrokeRound(g, back, back.Height / 2, p);
-            var fill = new RectangleF(bar.X, bar.Y, Math.Max(h, w * v / MagiTimer.BarSec), h);
-            Color c = hot ? Color.FromArgb(255, 196, 40) : IsParty ? PartyBlue : Color.FromArgb(80, 205, 130);
+            var fill = new RectangleF(bar.X, bar.Y, Math.Max(h, w * v / (IsPar ? MagiTimer.ParBarSec : MagiTimer.BarSec)), h);
+            Color c = hot ? Color.FromArgb(255, 196, 40) : IsPar ? ParPurple : IsParty ? PartyBlue : Color.FromArgb(80, 205, 130);
             using (var b = Theme.Grad(fill, Theme.Mix(c, Color.White, 0.35f), c, 90f)) Theme.FillRound(g, fill, h / 2, b);
             Txt(g, sf, v.ToString(), em * (hot ? 1.75f : 0.95f), back.Right + em * 0.45f, a.Y, false, hot ? Color.FromArgb(255, 214, 70) : Color.White);
-            if (IsParty) Txt(g, sf, "파티", em * 0.85f, back.X - em * 1.2f, a.Y, true, PartyBlue);
+            if (IsParty && !IsPar) Txt(g, sf, "파티", em * 0.85f, back.X - em * 1.2f, a.Y, true, PartyBlue);
+            if (IsPar) Txt(g, sf, "력", em * 1.05f, back.X - em * 0.85f, a.Y, true, ParPurple);
         }
-        static readonly Color PartyBlue = Color.FromArgb(90, 170, 255);
+        static readonly Color PartyBlue = Color.FromArgb(90, 170, 255), ParPurple = Color.FromArgb(190, 125, 255);
 
         void DrawNumber(Graphics g, StringFormat sf, float em, int v)
         {
             PointF a = Hold;
             Txt(g, sf, v.ToString(), em * 3.5f, a.X, a.Y, false, v <= MagiTimer.RedSec ? Color.FromArgb(255, 72, 60) : Color.FromArgb(255, 210, 60));
-            Txt(g, sf, "마기지체", em * 0.9f, a.X, em * 4.2f, false, Color.White);
+            Txt(g, sf, IsPar ? "파력무참" : "마기지체", em * 0.9f, a.X, em * 4.2f, false, Color.White);
+        }
+    }
+
+    // 스위치와 똑같이 쓰는 작은 체크 상자
+    class CheckMark : ToggleSwitch
+    {
+        protected override void OnPaint(System.Windows.Forms.PaintEventArgs e)
+        {
+            Graphics g = Begin(e);
+            float d = Theme.S(18); var r = new RectangleF(1, (Height - d) / 2, d, d);
+            if (Checked)
+            {
+                using (var b = Theme.Grad(r, Theme.Gold, Theme.Orange, 45f)) Theme.FillRound(g, r, Theme.S(5), b);
+                using (var p = new Pen(Color.White, Theme.S(2.2f)) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+                    g.DrawLines(p, new[] { new PointF(r.X + d * 0.25f, r.Y + d * 0.52f), new PointF(r.X + d * 0.43f, r.Y + d * 0.70f), new PointF(r.X + d * 0.76f, r.Y + d * 0.32f) });
+            }
+            else using (var p = new Pen(hover ? Theme.Gold : Theme.Dim, Theme.S(1.4f))) Theme.StrokeRound(g, r, Theme.S(5), p);
+            Theme.DrawText(g, Text, Theme.F(10f, FontStyle.Bold), Checked || hover ? Theme.Text : Theme.Dim, new RectangleF(d + Theme.S(9), 0, Width - d - Theme.S(9), Height), StringAlignment.Near, StringAlignment.Center);
         }
     }
 
     partial class MainForm
     {
-        // ── 마기지체 알림 (전부 처음엔 꺼짐) ──
+        // ── 스킬 알림: 마기지체 · 파력무참 (알리는 방법은 전부 처음엔 꺼짐) ──
+        readonly CheckMark cMagi = new CheckMark { Text = "마기지체" }, cPar = new CheckMark { Text = "파력무참" };
         static readonly Rectangle MCard = new Rectangle(CX, 266, 432, 366);
         readonly ToggleSwitch tMagiVoice = new ToggleSwitch(), tMagiNum = new ToggleSwitch(), tMagiBar = new ToggleSwitch(), tMagiParty = new ToggleSwitch(), tMagiFollow = new ToggleSwitch();
         readonly FxButton magiSecBtn = new FxButton();
-        readonly MagiTimer magi = new MagiTimer(), magiMate = new MagiTimer(); // 나 / 그룹원
-        readonly MagiForm magiBar = new MagiForm(true), magiNum = new MagiForm(false), magiParty = new MagiForm(true) { IsParty = true };
-        MagiForm[] MagiForms { get { return new[] { magiBar, magiNum, magiParty }; } }
+        readonly MagiTimer magi = new MagiTimer(), magiMate = new MagiTimer(), par = new MagiTimer("파력무참", MagiTimer.ParBarSec), parMate = new MagiTimer("파력무참", MagiTimer.ParBarSec); // 내 마기 / 그룹원 마기 / 내 파력 / 그룹원 파력
+        readonly MagiForm magiBar = new MagiForm(true), magiNum = new MagiForm(false), magiParty = new MagiForm(true) { IsParty = true }, parBar = new MagiForm(true) { IsPar = true }, parNum = new MagiForm(false) { IsPar = true }, parParty = new MagiForm(true) { IsPar = true, IsParty = true };
+        MagiForm[] MagiForms { get { return new[] { magiBar, magiNum, parBar, parNum, magiParty, parParty }; } }
         static readonly int[] MagiSecs = { 5, 10, 15, 20 };
         volatile bool magiOn;
         // 내 캐릭 따라다니기: 스킬 범위 칸과 같은 자리 계산(좌표 + 맵 크기)을 씀
         volatile bool magiFollowOn;
         readonly System.Windows.Forms.Timer magiMove = new System.Windows.Forms.Timer { Interval = 30 };
         DateTime magiPosAt = DateTime.MinValue; // 캐릭 자리를 마지막으로 안 때
-        string magiSay; DateTime magiSayAt; string magiState = "";
+        readonly Queue<string> magiSay = new Queue<string>(); DateTime magiSayAt; string magiState = "";
 
         void BuildMagiUi()
         {
             tMagiVoice.Text = "음성으로 알리기";
             tMagiNum.Text = "내 캐릭 옆에 큰 숫자";
-            tMagiBar.Text = "마기 지속시간 90초 막대";
-            tMagiParty.Text = "파티원 마기 막대 (파란색)";
+            tMagiBar.Text = "지속시간 막대 (마기 90초 · 파력 45초)";
+            tMagiParty.Text = "파티원 것도 막대로 (마기 · 파력)";
             tMagiFollow.Text = "내 캐릭 따라다니기 (숫자 · 막대)";
             magiMove.Tick += delegate { MoveMagi(true); };
             ToggleSwitch[] ts = { tMagiVoice, tMagiNum, tMagiBar, tMagiParty, tMagiFollow };
+            CheckMark[] cs = { cMagi, cPar };
+            for (int i = 0; i < cs.Length; i++)
+            {
+                cs[i].Checked = true;
+                cs[i].CheckedChanged += delegate { UpdateMagi(); SaveSettings(); };
+                Put(cs[i], PVoice, MCard.X + 18 + i * 120, MCard.Y + 46, 110, 24);
+            }
             for (int i = 0; i < ts.Length; i++)
             {
                 ts[i].CheckedChanged += delegate { UpdateMagi(); SaveSettings(); };
-                Put(ts[i], PVoice, MCard.X + 16, MCard.Y + 48 + i * 32, 270, 24);
+                Put(ts[i], PVoice, MCard.X + 16, MCard.Y + 80 + i * 30, 270, 24);
             }
             magiSecBtn.Click += delegate
             {
                 int i = Array.IndexOf(MagiSecs, magi.AlertSec);
-                magi.AlertSec = MagiSecs[(i + 1) % MagiSecs.Length];
+                par.AlertSec = magi.AlertSec = MagiSecs[(i + 1) % MagiSecs.Length];
                 magiSecBtn.Text = magi.AlertSec + "초 전부터"; magiSecBtn.Invalidate();
                 SaveSettings();
             };
-            Put(magiSecBtn, PVoice, MCard.Right - 126, MCard.Y + 46, 110, 32);
+            Put(magiSecBtn, PVoice, MCard.Right - 126, MCard.Y + 76, 110, 32);
             foreach (MagiForm f in MagiForms)
             {
                 MagiForm m = f;
@@ -528,15 +614,20 @@ namespace BuildAlimi
 
         void PaintMagiCard(Graphics g)
         {
-            PaintCard(g, MCard, "마기지체 알림", null);
-            Theme.DrawText(g, "음성과 큰 숫자: 마기지체(쿨타임)가 끝나기 전에 알려요\n막대: 마기를 쓴 순간부터 90초, 30초 남으면 금색으로 커져요\n따라다니기를 끄고 [출력창 고정]을 풀면 끌어서 옮길 수 있어요\n파티원 막대: 게임의 쿨타임 표시 설정에서 [줄 고정]과\n[그룹원 쿨타임 표시]를 꼭 켜 주세요 (내 것과 구분하는 데 필요)",
-                Theme.F(8.5f, FontStyle.Regular), Theme.Dim, Sc(MCard.X + 18, MCard.Y + 212, MCard.Width - 36, 100), StringAlignment.Near, StringAlignment.Near);
-            Theme.DrawText(g, magiOn ? magiState : "꺼짐", Theme.F(9f, FontStyle.Bold), magiOn && magi.Now(DateTime.Now) >= 0 ? Theme.Good : Theme.Dim,
-                Sc(MCard.X + 18, MCard.Y + 326, MCard.Width - 36, 22), StringAlignment.Near, StringAlignment.Center);
+            PaintCard(g, MCard, "스킬 알림", null);
+            Theme.DrawText(g, "음성과 큰 숫자: 고른 스킬의 쿨타임이 끝나기 전에 알려요\n막대: 스킬을 쓴 순간부터, 마기는 30초 남으면 금색으로 커져요\n따라다니기를 끄고 [출력창 고정]을 풀면 끌어서 옮길 수 있어요\n파티원 막대: 게임의 쿨타임 표시 설정에서 [줄 고정]과\n[그룹원 쿨타임 표시]를 꼭 켜 주세요 (내 것과 구분하는 데 필요)",
+                Theme.F(8.5f, FontStyle.Regular), Theme.Dim, Sc(MCard.X + 18, MCard.Y + 234, MCard.Width - 36, 96), StringAlignment.Near, StringAlignment.Near);
+            Theme.DrawText(g, magiOn ? magiState : !cMagi.Checked && !cPar.Checked ? "알릴 스킬을 골라 주세요" : "꺼짐", Theme.F(9f, FontStyle.Bold), magiOn && (magi.Now(DateTime.Now) >= 0 || par.Now(DateTime.Now) >= 0) ? Theme.Good : Theme.Dim,
+                Sc(MCard.X + 18, MCard.Y + 336, MCard.Width - 36, 22), StringAlignment.Near, StringAlignment.Center);
         }
+
+        // 자리 저장 이름
+        static readonly string[] MagiKeys = { "MagiBar", "MagiNum", "ParBar", "ParNum", "MagiParty", "ParParty" };
 
         void LoadMagi()
         {
+            cMagi.Checked = cfg.Get("MagiUse", "1") == "1";
+            cPar.Checked = cfg.Get("ParUse", "1") == "1";
             tMagiVoice.Checked = cfg.Get("MagiVoice", "0") == "1";
             tMagiNum.Checked = cfg.Get("MagiNum", "0") == "1";
             tMagiBar.Checked = cfg.Get("MagiBar", "0") == "1";
@@ -547,15 +638,19 @@ namespace BuildAlimi
             tMagiParty.Checked = cfg.Get("MagiParty", "0") == "1";
             tMagiFollow.Checked = cfg.Get("MagiFollow", "1") == "1";
             int s = cfg.GetInt("MagiSec", 10);
-            magi.AlertSec = Array.IndexOf(MagiSecs, s) >= 0 ? s : 10;
+            par.AlertSec = magi.AlertSec = Array.IndexOf(MagiSecs, s) >= 0 ? s : 10;
             magiSecBtn.Text = magi.AlertSec + "초 전부터";
-            if (cfg.Get("MagiBarX", "") != "") { magiBar.Location = new Point(cfg.GetInt("MagiBarX", 0), cfg.GetInt("MagiBarY", 0)); magiBar.Moved = true; EnsureOnScreen(magiBar); magiBar.Manual = magiBar.Location; }
-            if (cfg.Get("MagiNumX", "") != "") { magiNum.Location = new Point(cfg.GetInt("MagiNumX", 0), cfg.GetInt("MagiNumY", 0)); magiNum.Moved = true; EnsureOnScreen(magiNum); magiNum.Manual = magiNum.Location; }
-            if (cfg.Get("MagiPartyX", "") != "") { magiParty.Location = new Point(cfg.GetInt("MagiPartyX", 0), cfg.GetInt("MagiPartyY", 0)); magiParty.Moved = true; EnsureOnScreen(magiParty); magiParty.Manual = magiParty.Location; }
+            for (int i = 0; i < MagiKeys.Length; i++)
+            {
+                MagiForm f = MagiForms[i]; string k = MagiKeys[i];
+                if (cfg.Get(k + "X", "") != "") { f.Location = new Point(cfg.GetInt(k + "X", 0), cfg.GetInt(k + "Y", 0)); f.Moved = true; EnsureOnScreen(f); f.Manual = f.Location; }
+            }
         }
 
         void SaveMagi()
         {
+            cfg.Set("MagiUse", cMagi.Checked ? "1" : "0");
+            cfg.Set("ParUse", cPar.Checked ? "1" : "0");
             cfg.Set("MagiVoice", tMagiVoice.Checked ? "1" : "0");
             cfg.Set("MagiNum", tMagiNum.Checked ? "1" : "0");
             cfg.Set("MagiBar", tMagiBar.Checked ? "1" : "0");
@@ -564,9 +659,7 @@ namespace BuildAlimi
             cfg.Set("MagiParty", tMagiParty.Checked ? "1" : "0");
             cfg.Set("MagiFollow", tMagiFollow.Checked ? "1" : "0");
             cfg.Set("MagiSec", magi.AlertSec);
-            if (magiBar.Moved) { cfg.Set("MagiBarX", magiBar.Manual.X); cfg.Set("MagiBarY", magiBar.Manual.Y); }
-            if (magiNum.Moved) { cfg.Set("MagiNumX", magiNum.Manual.X); cfg.Set("MagiNumY", magiNum.Manual.Y); }
-            if (magiParty.Moved) { cfg.Set("MagiPartyX", magiParty.Manual.X); cfg.Set("MagiPartyY", magiParty.Manual.Y); }
+            for (int i = 0; i < MagiKeys.Length; i++) if (MagiForms[i].Moved) { cfg.Set(MagiKeys[i] + "X", MagiForms[i].Manual.X); cfg.Set(MagiKeys[i] + "Y", MagiForms[i].Manual.Y); }
         }
 
         void SyncMagi()
@@ -582,8 +675,10 @@ namespace BuildAlimi
 
         void UpdateMagi()
         {
-            bool on = tMagiVoice.Checked || tMagiNum.Checked || tMagiBar.Checked || tMagiParty.Checked;
-            if (on != magiOn) { magi.Reset(); magiMate.Reset(); magiSay = null; magiOn = on; if (page == PVoice) Invalidate(false); }
+            bool how = tMagiVoice.Checked || tMagiNum.Checked || tMagiBar.Checked || tMagiParty.Checked, um = cMagi.Checked && how, up = cPar.Checked && how, on = um || up;
+            if (magiFind.UseMagi != um) { magiFind.UseMagi = um; magi.Reset(); magiMate.Reset(); }
+            if (magiFind.UsePar != up) { magiFind.UsePar = up; par.Reset(); parMate.Reset(); }
+            if (on != magiOn) { magi.Reset(); magiMate.Reset(); par.Reset(); parMate.Reset(); magiSay.Clear(); magiOn = on; if (page == PVoice) Invalidate(false); }
             magiFollowOn = tMagiFollow.Checked && (tMagiNum.Checked || tMagiBar.Checked || tMagiParty.Checked);
             if (!IsHandleCreated || !Visible) return;
             // 따라다니는 동안은 끌 수 없음 (끌어도 바로 캐릭 옆으로 돌아가므로)
@@ -591,12 +686,18 @@ namespace BuildAlimi
             foreach (MagiForm f in MagiForms) if (f.Locked != lk) f.Locked = lk;
             DateTime now = DateTime.Now;
             int bar = magi.Bar(now); bool end = bar == 0 && magi.EndMsg(now);
-            ShowMagi(magiBar, tMagiBar.Checked, bar > 0 || end, bar);
+            ShowMagi(magiBar, tMagiBar.Checked && cMagi.Checked, bar > 0 || end, bar);
             int big = magi.Big(now);
-            ShowMagi(magiNum, tMagiNum.Checked, big > 0, big);
+            ShowMagi(magiNum, tMagiNum.Checked && cMagi.Checked, big > 0, big);
+            bar = par.Bar(now); end = bar == 0 && par.EndMsg(now);
+            ShowMagi(parBar, tMagiBar.Checked && cPar.Checked, bar > 0 || end, bar);
+            big = par.Big(now);
+            ShowMagi(parNum, tMagiNum.Checked && cPar.Checked, big > 0, big);
             int mate = magiMate.Bar(now);
-            ShowMagi(magiParty, tMagiParty.Checked, mate > 0, mate);
-            bool any = magiBar.Visible || magiNum.Visible || magiParty.Visible;
+            ShowMagi(magiParty, tMagiParty.Checked && cMagi.Checked, mate > 0, mate);
+            mate = parMate.Bar(now);
+            ShowMagi(parParty, tMagiParty.Checked && cPar.Checked, mate > 0, mate);
+            bool any = Array.Exists(MagiForms, f => f.Visible);
             if (magiMove.Enabled != any) magiMove.Enabled = any;
         }
 
@@ -622,14 +723,21 @@ namespace BuildAlimi
         void MoveMagi(bool smooth) { foreach (MagiForm f in MagiForms) if (f.Visible) PlaceMagi(f, smooth); }
 
         // 자리: 따라다니기 = 계산한 내 캐릭 자리 / 아니면(끔, 맵 크기나 좌표를 모름) 끌어 둔 자리 → 없으면 화면에서 캐릭이 보통 서는 가운데
-        //   막대는 발밑, 큰 숫자는 오른쪽 위
+        //   막대는 발밑에 내 마기 → 내 파력 → 파티원 마기 → 파티원 파력 순서로 빈칸 없이, 큰 숫자는 마기 = 오른쪽 위, 파력 = 왼쪽 위
+        int MagiRow(MagiForm f)
+        {
+            int n = 0; if (!f.IsBar) return 0;
+            foreach (MagiForm o in MagiForms) { if (o == f) break; if (o.IsBar && o.Visible) n++; }
+            return n;
+        }
+
         void PlaceMagi(MagiForm f, bool smooth)
         {
-            Point to; double st; float below = f.IsParty ? f.Hold.Y * 1.25f : 0; // 파란 막대는 내 막대 바로 밑
+            Point to; double st; float below = MagiRow(f) * f.Hold.Y * 1.25f; MagiForm main = f.IsBar ? magiBar : magiNum;
             bool follow = MagiFollowing();
             if (!follow && !f.Locked && f.Moved && f.Location == f.Manual) return;
             if (!follow && f.Moved) { to = f.Manual; st = CamModel.Step1920; }
-            else if (!follow && f.IsParty && magiBar.Moved) { to = new Point((int)(magiBar.Manual.X + magiBar.Hold.X - f.Hold.X), (int)(magiBar.Manual.Y + below)); st = CamModel.Step1920; }
+            else if (!follow && f != main && main.Moved) { to = new Point((int)(main.Manual.X + main.Hold.X - f.Hold.X) - (f.IsBar ? 0 : f.FullSize.Width), (int)(main.Manual.Y + below)); st = CamModel.Step1920; }
             else
             {
                 double x, y;
@@ -639,7 +747,7 @@ namespace BuildAlimi
                     double k, ox, oy; CamModel.View(CamModel.GameClient(), out k, out ox, out oy);
                     x = ox + CamModel.V1920X * k; y = oy + CamModel.V1920Y * k; st = CamModel.Step1920 * k;
                 }
-                to = MagiSpot(x, y, st, f.IsBar, f.Hold); to.Y += (int)below;
+                to = MagiSpot(x, y, st, f.IsBar, f.Hold, !f.IsBar && f.IsPar ? f.FullSize.Width * 0.78 : 0); to.Y += (int)below;
             }
             Point at = f.Location;
             if (smooth) at = MagiEase(at, to, st * 4); else at = to;
@@ -649,10 +757,10 @@ namespace BuildAlimi
             finally { f.Placing = false; }
         }
 
-        // (x, y) = 내 캐릭 발밑 칸 가운데, st = 땅 한 칸 → 창 왼쪽 위
-        internal static Point MagiSpot(double x, double y, double st, bool bar, PointF hold)
+        // (x, y) = 내 캐릭 발밑 칸 가운데, st = 땅 한 칸 → 창 왼쪽 위. left = 큰 숫자를 캐릭 왼쪽에 둘 때 글자 너비
+        internal static Point MagiSpot(double x, double y, double st, bool bar, PointF hold, double left = 0)
         {
-            if (bar) y += st * 0.95; else { x += st * 0.75; y -= st * 1.1; }
+            if (bar) y += st * 0.95; else if (left > 0) { x -= st * 0.75 + left; y -= st * 1.1; } else { x += st * 0.75; y -= st * 1.1; }
             return new Point((int)Math.Round(x - hold.X), (int)Math.Round(y - hold.Y));
         }
 
@@ -681,10 +789,10 @@ namespace BuildAlimi
                 {
                     try
                     {
-                        int mate, v = magiFind.Read(CamModel.GameClient(), DateTime.Now, out mate);
+                        MagiFinder.Got v = magiFind.Read(CamModel.GameClient(), DateTime.Now);
                         if (magiFind.Learned && running) { magiFind.Learned = false; BeginInvoke(new Action(DelaySave)); }
                         if (!running) break;
-                        BeginInvoke(new Action(delegate { OnMagi(v, mate); }));
+                        BeginInvoke(new Action(delegate { OnMagi(v.Magi, v.Mate, v.Par, v.ParMate); }));
                     }
                     catch { }
                 }
@@ -692,22 +800,35 @@ namespace BuildAlimi
             }
         }
 
-        void OnMagi(int v, int mate)
+        void QueueSay(MagiTimer t, string end, DateTime now)
+        {
+            string say = t.Say; t.Say = null;
+            if (t.SayEnd) { t.SayEnd = false; if (tMagiBar.Checked && say == null) say = end; }
+            if (say == null || !tMagiVoice.Checked) return;
+            if (magiSay.Count == 0) magiSayAt = now;
+            magiSay.Enqueue(say);
+        }
+
+        void OnMagi(int v, int mate, int p, int pm)
         {
             if (!magiOn) return;
             DateTime now = DateTime.Now;
-            magi.Feed(v, now); magiMate.Feed(mate, now);
-            magiMate.Say = null; magiMate.SayEnd = false; // 소리는 내 것만
-            string say = magi.Say; magi.Say = null;
-            if (magi.SayEnd) { magi.SayEnd = false; if (tMagiBar.Checked && say == null) say = "마기 지속 끝"; }
-            if (say != null && tMagiVoice.Checked) { magiSay = say; magiSayAt = now; }
-            // 굴 안내를 말하는 중이면 끝날 때까지 (길어도 3초) 기다렸다 말함
-            if (magiSay != null && (!Voice.Busy || (now - magiSayAt).TotalSeconds > 3)) { Voice.Speak(magiSay); magiSay = null; }
+            magi.Feed(v, now); magiMate.Feed(mate, now); par.Feed(p, now); parMate.Feed(pm, now);
+            magiMate.Say = parMate.Say = null; magiMate.SayEnd = parMate.SayEnd = false; // 소리는 내 것만
+            QueueSay(magi, "마기 지속 끝", now); QueueSay(par, "파력 지속 끝", now);
+            // 굴 안내나 다른 스킬을 말하는 중이면 끝날 때까지 (길어도 3초) 기다렸다 말함
+            if (magiSay.Count > 0 && (!Voice.Busy || (now - magiSayAt).TotalSeconds > 3)) { Voice.Speak(magiSay.Dequeue()); magiSayAt = now; }
             UpdateMagi();
             int s = magi.Now(now);
-            string st = s < 0 ? "내 쿨타임 없음 (마기를 쓰면 시작)" : "지금 마기지체 " + s + "초";
-            if (tMagiParty.Checked && magiMate.Now(now) >= 0) st += "  ·  파티원 " + magiMate.Now(now) + "초";
-            if (magiFollowOn) st += MagiFollowing() ? "  ·  캐릭 따라가는 중" : expRegion.IsEmpty ? "  ·  프로필 창 위치설정 필요" : skillCoordFails >= 20 ? "  ·  좌표를 못 읽음" : "  ·  굴 그림 없는 맵";
+            int ps = par.Now(now); string st = s >= 0 ? "마기 " + s + "초" : "";
+            if (ps >= 0) st += (st == "" ? "" : " · ") + "파력 " + ps + "초";
+            if (st == "") st = "내 쿨타임 없음 (스킬을 쓰면 시작)";
+            if (tMagiParty.Checked)
+            {
+                int m1 = magiMate.Now(now), m2 = parMate.Now(now);
+                if (m1 >= 0 || m2 >= 0) st += " · 파티원" + (m1 >= 0 ? " 마기 " + m1 : "") + (m2 >= 0 ? " 파력 " + m2 : "");
+            }
+            if (magiFollowOn) st += MagiFollowing() ? " · 따라가는 중" : expRegion.IsEmpty ? " · 프로필 창 위치설정 필요" : skillCoordFails >= 20 ? " · 좌표를 못 읽음" : " · 굴 그림 없는 맵";
             if (st != magiState) { magiState = st; if (page == PVoice) Invalidate(Sc(MCard)); }
         }
     }
