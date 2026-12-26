@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Drawing;
 using System.IO;
 using BuildAlimi;
@@ -14,6 +14,9 @@ class CoordTest
         Console.WriteLine((ok ? "  OK   " : "  FAIL ") + name + "  " + detail);
         if (!ok) fails++;
     }
+
+    // 파란 출구 띠 색인가
+    static bool Blue(Bitmap b, PointF p) { Color c = b.GetPixel((int)p.X, (int)p.Y); return c.B > 220 && c.G > 115 && c.B - c.R > 40 && c.G >= c.R - 5; }
 
     static int Main(string[] args)
     {
@@ -94,13 +97,13 @@ class CoordTest
             PointF? a = g.ToPixel(20, 20, true);
             Check("좌표 20,20 → 그림 가운데쯤", a.HasValue && Math.Abs(a.Value.X - 308) < 15 && Math.Abs(a.Value.Y - 308) < 15, a.HasValue ? a.Value.ToString() : "null");
         }
-        // 20굴: 처음엔 20×20, 20을 넘는 좌표가 두 번 연속 읽히면 더 촘촘한 후보로 바꿈
-        string p20 = Path.Combine(pics, "흉노족", "20굴.jpg");
+        // 균열2: 처음엔 21×21, 21을 넘는 좌표가 두 번 연속 읽히면 더 촘촘한 후보로 바꿈
+        string p20 = Path.Combine(pics, "균열", "2굴.jpg");
         using (var b = new Bitmap(p20))
         {
             PicGrid g = PicGrid.For(p20, b);
             Check("25,10 첫 번째 → 보류", g.ToPixel(25, 10, true) == null, g.Status);
-            Check("25,10 같은 좌표 두 번째 → 아직 보류 (굴 바뀐 직후 남은 좌표일 수 있음)", g.ToPixel(25, 10, true) == null && g.Cur != null && g.Cur.Nx == 20, g.Status);
+            Check("25,10 같은 좌표 두 번째 → 아직 보류 (굴 바뀐 직후 남은 좌표일 수 있음)", g.ToPixel(25, 10, true) == null && g.Cur != null && g.Cur.Nx == 21, g.Status);
             PointF? c = g.ToPixel(26, 10, true);
             Check("26,10 걸어서 움직임 → 더 큰 맵", g.Cur != null && g.Cur.Nx > 26 && c.HasValue, g.Status);
             int nx = g.Cur != null ? g.Cur.Nx : -1;
@@ -110,6 +113,57 @@ class CoordTest
             PicGrid g2 = PicGrid.For(p20, b);
             Check("다시 불러와도 기억", g2.Cur != null && g2.Cur.Nx == nx, g2.Status + " / " + File.ReadAllText(PicGrid.SeenPath).Trim());
         }
+        // 제단: 다른 굴 좌표가 이미 잘못 기억돼 있어도, 새로 섞여 들어와도 그림 크기 그대로
+        File.WriteAllText(PicGrid.SeenPath, "제단\\2굴.png|29|13\r\n제단\\5굴.png|29|37\r\n제단\\7굴.png|14|37\r\n", new System.Text.UTF8Encoding(true));
+        PicGrid.ResetForTest();
+        string[][] altar = { new[] { "1", "28", "32" }, new[] { "2", "26", "42" }, new[] { "3", "40", "28" }, new[] { "4", "26", "38" }, new[] { "5", "25", "38" },
+                             new[] { "6", "42", "25" }, new[] { "7", "28", "32" }, new[] { "8", "28", "42" }, new[] { "9", "42", "35" } };
+        foreach (string[] c in altar)
+        {
+            // 굴그림 폴더 이름까지 있어야 어느 사냥터인지 앎 (StagePics.Root 기준)
+            string p = Path.Combine(StagePics.Root, "제단", c[0] + "굴.png");
+            using (var b = new Bitmap(Path.Combine(pics, "제단", c[0] + "굴.png")))
+            {
+                PicGrid g = PicGrid.For(p, b);
+                g.ToPixel(44, 13, true); g.ToPixel(45, 13, true); g.ToPixel(46, 13, true);
+                Check("제단" + c[0] + " 다른 굴 좌표가 섞여도 " + c[1] + "×" + c[2], g.Cur != null && g.Cur.Nx == int.Parse(c[1]) && g.Cur.Ny == int.Parse(c[2]), g.Status);
+                if (c[0] == "2")
+                {
+                    PointF? q = g.ToPixel(0, 30, true); // 왼쪽 출구 (파란 띠: 그림 x 54~63, y 306~405)
+                    Check("제단2 왼쪽 출구 0,30 → 파란 띠 위", q.HasValue && q.Value.X > 54 && q.Value.X < 64 && q.Value.Y > 306 && q.Value.Y < 406, q.HasValue ? q.Value.ToString() : "null");
+                }
+            }
+        }
+
+        // 균열: 층별 칸 수 + 출구 칸이 그림의 파란 띠 위 (이웃 칸 = 띠 밖). 층,칸수,띠 안 칸,띠 밖 칸
+        int[][] rift = {
+            new[] { 1, 20, 20, 15, 0, 14, 0 }, new[] { 1, 20, 20, 18, 0, 19, 0 }, new[] { 2, 20, 20, 15, 3, 16, 3 }, new[] { 2, 20, 20, 14, 3, 13, 3 },
+            new[] { 3, 20, 20, 19, 15, 19, 14 }, new[] { 4, 20, 20, 0, 18, 0, 19 }, new[] { 4, 20, 20, 17, 3, 18, 3 }, new[] { 10, 20, 20, 0, 8, 1, 8 },
+            new[] { 13, 20, 20, 0, 2, 1, 2 }, new[] { 20, 20, 20, 19, 9, 18, 9 }, new[] { 24, 20, 20, 0, 3, 0, 4 }, new[] { 27, 20, 20, 0, 16, 1, 16 },
+            new[] { 27, 20, 20, 19, 5, 19, 6 }, new[] { 28, 20, 20, 0, 18, 0, 19 }, new[] { 33, 20, 30, 15, 0, 14, 0 }, new[] { 33, 20, 30, 4, 29, 5, 29 },
+            new[] { 34, 30, 20, 29, 4, 29, 5 }, new[] { 34, 30, 20, 1, 19, 0, 19 }, new[] { 35, 30, 30, 0, 28, 0, 29 }, new[] { 36, 30, 30, 29, 28, 29, 29 },
+            new[] { 37, 30, 30, 0, 12, 1, 12 }, new[] { 37, 30, 30, 12, 9, 13, 9 }, new[] { 38, 30, 30, 15, 29, 14, 29 }, new[] { 39, 20, 20, 6, 19, 5, 19 },
+            new[] { 40, 20, 20, 19, 6, 19, 7 },
+        };
+        File.WriteAllText(PicGrid.SeenPath, "균열\\2굴.jpg|97|130\r\n", new System.Text.UTF8Encoding(true));
+        PicGrid.ResetForTest();
+        foreach (int[] c in rift)
+            using (var b = new Bitmap(Path.Combine(pics, "균열", c[0] + "굴.jpg")))
+            {
+                PicGrid g = PicGrid.For(Path.Combine(StagePics.Root, "균열", c[0] + "굴.jpg"), b);
+                g.ToPixel(96, 130, true); g.ToPixel(97, 130, true);
+                PointF? q = g.ToPixel(c[3], c[4], true), o = g.ToPixel(c[5], c[6], true);
+                bool on = q.HasValue && Blue(b, q.Value), off = o.HasValue && !Blue(b, o.Value);
+                Check("균열" + c[0] + " " + c[1] + "×" + c[2] + " 출구 " + c[3] + "," + c[4] + " / 옆 칸 " + c[5] + "," + c[6], g.Cur.Nx == c[1] && g.Cur.Ny == c[2] && on && off, g.Status + " 띠=" + on + " 옆=" + off);
+            }
+        for (int f = 1; f <= 40; f++)
+            using (var b = new Bitmap(Path.Combine(pics, "균열", f + "굴.jpg")))
+            {
+                PicGrid g = PicGrid.For(Path.Combine(StagePics.Root, "균열", f + "굴.jpg"), b);
+                bool big = f >= 33 && f <= 38;
+                if (Math.Max(g.Cur.Nx, g.Cur.Ny) != (big ? 30 : 20)) Check("균열" + f + " 칸 수", false, g.Status);
+            }
+
         // 모든 그림 분석 시간
         var sw = System.Diagnostics.Stopwatch.StartNew();
         int n = 0, ok = 0;
