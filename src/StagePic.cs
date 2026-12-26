@@ -156,6 +156,9 @@ namespace BuildAlimi
             string k = SeenKey(path);
             PicGrid g;
             if (cache.TryGetValue(k + "|" + pic.Width + "x" + pic.Height, out g)) return g;
+            g = null;
+            try { g = Rift(k, pic); } catch { }
+            if (g != null) { g.key = k; cache[k + "|" + pic.Width + "x" + pic.Height] = g; return g; }
             try { g = Analyze(pic); } catch { g = new PicGrid(); }
             g.key = k;
             Size fix = FixedSize(k);
@@ -165,6 +168,7 @@ namespace BuildAlimi
                 g.Cands.Insert(0, g.Cur);
                 g.isFixed = true;
             }
+            else if (Trusted(k) && g.Cands.Count > 0) { g.isFixed = true; g.Cur = g.Cands[0]; }   // 기억한 최대 좌표(굴그림칸.txt)도 안 봄
             else
             {
                 Point s;
@@ -174,6 +178,68 @@ namespace BuildAlimi
             cache[k + "|" + pic.Width + "x" + pic.Height] = g;
             return g;
         }
+
+        // ── 균열: 나무 테두리(20px)를 두른 600×600 그림, 안쪽 560px 에 맵 ──
+        //   20×20칸(한 칸 28px)이 기본. 33층 20×30, 34층 30×20(남는 쪽은 검정), 35~38층 30×30 (한 칸 18.67px)
+        //   파란 출구 띠가 모든 층에서 칸 경계에 맞고, 게임 좌표(2층 출구 15,3 등)와도 맞음
+        //   출구 이름표가 테두리 밖으로 나온 층은 그쪽으로 흰 여백이 6~14px 붙음 → 흰 점이 가장 적은 600×600 이 테두리 자리
+        static PicGrid Rift(string key, Bitmap pic)
+        {
+            const int Full = 600, Frame = 20;
+            int w = pic.Width, h = pic.Height;
+            if (Path.GetDirectoryName(key) != "균열" || w < Full || h < Full || w > Full + 40 || h > Full + 40) return null;
+            var cols = new int[w]; var rows = new int[h];
+            using (Bitmap b = new Bitmap(w, h, PixelFormat.Format32bppArgb))
+            {
+                using (Graphics gr = Graphics.FromImage(b)) gr.DrawImage(pic, 0, 0, w, h);
+                BitmapData bd = b.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+                byte[] px = new byte[bd.Stride * h]; int stride = bd.Stride;
+                System.Runtime.InteropServices.Marshal.Copy(bd.Scan0, px, 0, px.Length);
+                b.UnlockBits(bd);
+                for (int y = 0; y < h; y++)
+                    for (int x = 0; x < w; x++)
+                    {
+                        int i = y * stride + x * 4;
+                        if (px[i] > 200 && px[i + 1] > 200 && px[i + 2] > 200) { cols[x]++; rows[y]++; }
+                    }
+            }
+            int left = Quiet(cols, Full) + Frame, top = Quiet(rows, Full) + Frame, inner = Full - Frame * 2;
+            Size n = FixedSize(key); // 맵크기.txt 가 있으면 그 크기
+            if (n.IsEmpty)
+            {
+                string f = Path.GetFileNameWithoutExtension(key);
+                n = f == "33굴" ? new Size(20, 30) : f == "34굴" ? new Size(30, 20)
+                    : f == "35굴" || f == "36굴" || f == "37굴" || f == "38굴" ? new Size(30, 30) : new Size(20, 20);
+            }
+            float t = inner / (float)Math.Max(n.Width, n.Height);
+            var g = new PicGrid { isFixed = true };
+            g.Map = new Rectangle(left + (int)Math.Round((inner - t * n.Width) / 2), top + (int)Math.Round((inner - t * n.Height) / 2),
+                (int)Math.Round(t * n.Width), (int)Math.Round(t * n.Height));
+            g.Cur = new Cand { Nx = n.Width, Ny = n.Height, Tx = t, Ty = t, Score = 1 };
+            g.Cands.Add(g.Cur);
+            return g;
+        }
+
+        // 길이 len 구간 중 합이 가장 작은 곳의 시작
+        static int Quiet(int[] v, int len)
+        {
+            int best = 0, sum = 0;
+            for (int i = 0; i < len; i++) sum += v[i];
+            int min = sum;
+            for (int o = 1; o + len <= v.Length; o++)
+            {
+                sum += v[o + len - 1] - v[o - 1];
+                if (sum < min) { min = sum; best = o; }
+            }
+            return best;
+        }
+
+        // ── 그림 무늬만으로 칸 수가 맞게 잡히는 사냥터 → 읽은 좌표로 크기를 바꾸지 않음 ──
+        //   굴을 옮긴 뒤 그림이 늦게 바뀌면 다른 굴 좌표가 섞여 들어가 맵이 두 배로 커짐
+        //   (제단2 26×42 → 좌표 29,13 때문에 52×84, 제단5·7도 같음). 틀린 굴은 아래 표나 맵크기.txt 로
+        //   북방(무늬가 흐림)은 좌표로 배워야 해서 뺌. 균열은 위 Rift
+        static readonly HashSet<string> trusted = new HashSet<string> { "제단", "흉노족", "난파선", "유적", "화산굴", "갯바위" };
+        static bool Trusted(string key) { return trusted.Contains(Path.GetDirectoryName(key) ?? ""); }
 
         // ── 그림으로 칸 수를 잘못 잡는 굴의 실제 크기 ──
         //   기본값 + exe 옆 맵크기.txt ("흉노족\10굴=50x50", 확장자 빼고)
@@ -478,7 +544,7 @@ namespace BuildAlimi
             if (pic == null) return;
             lastAnchor = anchor;
             Size ps = PicSize();
-            int pad = Theme.S(5), gap = Theme.S(6);
+            int pad = Theme.S(9), gap = Theme.S(4);
             int labelH = string.IsNullOrEmpty(Label) ? 0 : Theme.S(20);
             int w = ps.Width + pad * 2, h = ps.Height + pad * 2 + labelH;
             Point p;
@@ -504,13 +570,16 @@ namespace BuildAlimi
                         g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
                         g.Clear(Color.Transparent);
                         int a = (int)(Alpha * 2.55f);
-                        RectangleF panel = new RectangleF(0.5f, 0.5f, w - 1.5f, h - 1.5f);
-                        float rad = Theme.S(8);
-                        using (var b = new SolidBrush(Color.FromArgb(a * 200 / 255, BgColor))) Theme.FillRound(g, panel, rad, b);
                         if (labelH > 0)
-                            using (var f = new Font(Theme.FontName, labelH * 0.55f, FontStyle.Bold, GraphicsUnit.Pixel))
-                            using (var tb = new SolidBrush(Color.FromArgb(a, 235, 235, 240)))
-                                g.DrawString(Label, f, tb, pad + 2, pad + (labelH - f.Height) / 2f + 1);
+                        {
+                            var st = g.Save(); g.ScaleTransform(Theme.Scale, Theme.Scale);
+                            using (var ff = new FontFamily(Theme.FontName)) Deco.Text(g, ff, Label, 8, 20, 13, Deco.Cream, 0);
+                            g.Restore(st);
+                        }
+                        // 구리 액자 + 네 귀퉁이 마름모
+                        int fw = Theme.S(4);
+                        var frame = new RectangleF(pad - fw, pad - fw + labelH, ps.Width + fw * 2, ps.Height + fw * 2);
+                        Deco.Frame(g, frame, a);
                         var dst = new Rectangle(pad, pad + labelH, ps.Width, ps.Height);
                         using (var ia = new ImageAttributes())
                         {
@@ -532,8 +601,8 @@ namespace BuildAlimi
                             using (var pn = new Pen(Color.White, Math.Max(1.5f, r * 0.35f)))
                                 g.DrawEllipse(pn, cx - r, cy - r, r * 2, r * 2);
                         }
-                        using (var pn = new Pen(Color.FromArgb(a * 60 / 255, 255, 255, 255), 1f))
-                            Theme.StrokeRound(g, panel, rad, pn);
+                        foreach (float gx in new[] { frame.X + 1, frame.Right - 1 })
+                            foreach (float gy in new[] { frame.Y + 1, frame.Bottom - 1 }) Deco.Gem(g, gx, gy, Theme.S(5), a);
                     }
                     if (DebugSavePath != null) { bmp.Save(DebugSavePath, ImageFormat.Png); DebugSavePath = null; }
                     Push(bmp);

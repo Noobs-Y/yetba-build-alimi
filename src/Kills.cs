@@ -56,7 +56,7 @@ namespace BuildAlimi
         public static bool IsRift(string ground) { return ground != null && ground.Contains("균열"); }
     }
 
-    // "203마리 처치" 크게 보이는 창. 고정을 풀면 끌어서 옮김
+    // "처치 203" 창. 시계 줄 오른쪽 끝에 붙음. 고정을 풀면 끌어서 옮김
     class KillForm : OverlayForm
     {
         public KillTracker Kills;
@@ -69,61 +69,38 @@ namespace BuildAlimi
             locked = true;
         }
 
-        public void PlaceAbove(Rectangle r)
+        // 출력창(또는 미니 플레이어) 위, 시계와 같은 줄 오른쪽 끝. 시계와 겹치면 시계 위로
+        public void PlaceRow(Rectangle r, Rectangle clock)
         {
             Rectangle wa = System.Windows.Forms.Screen.FromRectangle(r).WorkingArea;
-            int y = r.Top - Height - Theme.S(6);
-            if (y < wa.Top) y = wa.Top;
-            Location = new Point(r.Left, y);
+            var b = new Rectangle(Math.Max(r.Left, r.Right - Width), clock.IsEmpty ? r.Top - Height - Theme.S(4) : clock.Bottom - Height, Width, Height);
+            if (!clock.IsEmpty && b.IntersectsWith(clock)) b.Y = clock.Top - Height;
+            if (b.Y < wa.Top) b.Y = wa.Top;
+            Location = b.Location;
             Render();
         }
 
         protected override void RenderCore()
         {
-            string txt = Kills != null ? Kills.Text : "";
             bool on = Kills != null && Kills.Value >= 0;
-            float em = MainFont.SizeInPoints * Theme.Dpi / 72f * 1.6f;
-            using (var sf = new StringFormat(StringFormat.GenericTypographic))
-            using (var font = new Font(MainFont.FontFamily, em, FontStyle.Bold, GraphicsUnit.Pixel))
-            using (var mb = new Bitmap(1, 1))
-            using (var mg = Graphics.FromImage(mb))
+            float u = Deco.Unit(MainFont, 0, 0);
+            FontFamily ff = MainFont.FontFamily;
+            string num = on ? Kills.Value.ToString("#,0") : "";
+            float nw = on ? Deco.Width(ff, num, 27) : 0, lw = Deco.Width(ff, on ? "처치" : "처치 대기중", on ? 14 : 15);
+            float w = 20 + lw + (on ? 8 + nw : 0);
+            int W = (int)Math.Ceiling(w * u), H = (int)Math.Ceiling(42 * u);
+            if (Width != W || Height != H) Size = new Size(W, H);
+            using (var bmp = new Bitmap(W, H, PixelFormat.Format32bppArgb))
             {
-                SizeF sz = mg.MeasureString(txt, font, 2000, sf);
-                float padX = em * 0.45f, padY = em * 0.22f;
-                int W = (int)Math.Ceiling(sz.Width + padX * 2 + em * 0.2f), H = (int)Math.Ceiling(sz.Height + padY * 2);
-                if (Width != W || Height != H) Size = new Size(W, H);
-                using (var bmp = new Bitmap(W, H, PixelFormat.Format32bppArgb))
+                using (Graphics g = Graphics.FromImage(bmp))
                 {
-                    using (Graphics g = Graphics.FromImage(bmp))
-                    {
-                        g.SmoothingMode = SmoothingMode.AntiAlias;
-                        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                        g.Clear(Color.Transparent);
-                        RectangleF panel = new RectangleF(1, 1, W - 2.5f, H - 2.5f);
-                        float rad = em * 0.3f;
-                        int a = (int)(BgAlpha * 2.55f);
-                        if (!locked) a = Math.Max(a, 40); // 투명하면 마우스로 못 잡음
-                        if (a > 0)
-                        {
-                            using (var b = Theme.Grad(panel, Color.FromArgb(a, Theme.Mix(BgColor, Color.White, 0.07f)), Color.FromArgb(a, BgColor), 90f))
-                                Theme.FillRound(g, panel, rad, b);
-                            using (var b = Theme.Grad(panel, Theme.A(Theme.Gold, Math.Min(220, a + 60)), Theme.A(Theme.Orange, Math.Min(220, a + 60)), 0f))
-                            using (var p = new Pen(b, Math.Max(1.2f, em * 0.035f)))
-                            {
-                                if (!locked) p.DashStyle = DashStyle.Dash;
-                                Theme.StrokeRound(g, panel, rad, p);
-                            }
-                        }
-                        RectangleF tr = new RectangleF((W - sz.Width) / 2f, padY + em * 0.02f, sz.Width + em, sz.Height + 4);
-                        using (var path = TextPath(txt, font, em, tr, sf))
-                        {
-                            Color c = on ? TextColor : Theme.Mix(TextColor, Color.Gray, 0.6f);
-                            DrawFancyText(g, path, em, Theme.Mix(c, Color.White, 0.45f), c, Color.Empty, tr);
-                        }
-                    }
-                    if (DebugSavePath != null) { bmp.Save(DebugSavePath, ImageFormat.Png); DebugSavePath = null; }
-                    Push(bmp);
+                    Deco.Begin(g);
+                    DrawBack(g, W, H, !locked, 0, false);
+                    g.ScaleTransform(u, u);
+                    Deco.Text(g, ff, on ? "처치" : "처치 대기중", 10, 30, on ? 14 : 15, Deco.Label, 0);
+                    if (on) Deco.Text(g, ff, num, w - 10, 31, 27, Deco.Gold, 2);
                 }
+                Finish(bmp);
             }
         }
     }

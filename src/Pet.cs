@@ -73,19 +73,23 @@ namespace BuildAlimi
                 if (!File.Exists(p)) continue;
                 try { using (var b = new Bitmap(p)) img[i] = new Bitmap(b); } catch { }
             }
+            if (HasImages) vis = Middle(img[0]);
             return HasImages;
         }
 
         public bool HasImages { get { return img[0] != null; } }
+        public Bitmap FaceCopy() { return img[0] != null ? new Bitmap(img[0]) : null; } // 미리보기용
 
         Bitmap Img(int i) { return img[i] ?? img[0]; }
 
         // anchor = 펫이 올라설 창(출력창)의 화면 위치. 오른쪽 끝을 맞추고 그 위 테두리에 섬
         //   leftLimit = 이보다 왼쪽으로는 안 그림 (시계와 안 겹치게)
         //   avoid = 가리면 안 되는 창(시계) 화면 위치 → 그 자리는 비워 두고 말풍선은 위쪽에
-        Rectangle avoidLocal = Rectangle.Empty;
+        Rectangle avoidLocal = Rectangle.Empty, lastAnchor, lastAvoid;
+        int baseW = BaseW, baseH = BaseH + HideBottom, fxL, fxT; // 펫 그림판 크기, 기린 효과 때문에 왼쪽·위로 넓힌 만큼
         public void Place(Rectangle anchor, Rectangle avoid)
         {
+            lastAnchor = anchor; lastAvoid = avoid;
             s = Math.Max(1, (int)Math.Round(Theme.Scale));
             int w = BaseW * s, h = BaseH * s;
             Rectangle b = new Rectangle(anchor.Right - w, anchor.Top - h, w, h);
@@ -97,8 +101,56 @@ namespace BuildAlimi
                 avoid.Inflate(Theme.S(3), Theme.S(3));
                 avoidLocal = new Rectangle(avoid.X - b.X, avoid.Y - b.Y, avoid.Width, avoid.Height);
             }
+            h += HideBottom * s; // 아래 창에 상자가 없으니 발끝까지 다 보이게
+            baseW = w; baseH = h;
+            b.Height = h;
+
+            fxShown = FxOn; fxL = fxT = 0;
+            if (fxShown)
+            {
+                PointF e = FxCenter;
+                int z = 2 * s, wa = Screen.FromRectangle(anchor).WorkingArea.Top;
+                Func<double, int> up = v => (int)Math.Max(0, Math.Ceiling(v));
+                fxT = up(-(e.Y + (KirinFx.KY - 3) * z));
+                fxSide = b.Top - fxT < wa; // 머리 위에 자리가 없으면 옆에
+                if (fxSide) { fxT = up(-(e.Y + (KirinFx.SideY - 3) * z)); fxL = up(-(e.X + (KirinFx.SideX - 11) * z)); }
+                int right = up(e.X + (KirinFx.EX + KirinFx.EW) * z - w), bottom = up(e.Y + (KirinFx.EY + KirinFx.EH) * z - h);
+                b = new Rectangle(b.X - fxL, b.Y - fxT, w + fxL + right, h + fxT + bottom);
+            }
             Bounds = b;
             Render();
+        }
+
+        // ── 사냥 중 기린 효과 ──
+        bool hunting, fxShown, fxSide;
+        DateTime fxStart, fxEnd = DateTime.MinValue;
+        double debugT = -1;
+        PointF vis = new PointF(48.5f, 85.5f); // 펫 그림에서 실제로 보이는 곳의 가운데 (96×122 기준)
+
+        bool FxOn { get { return HasImages && KirinFx.Ready && (hunting || DateTime.Now < fxEnd); } }
+        PointF FxCenter { get { return new PointF(baseW - (PetW + 6 - vis.X) * s, baseH - (PetH - vis.Y - 2) * s); } }
+
+        // 사냥 시작·종료. 끝나면 하던 한 바퀴만 마저 돌고 사라짐
+        public void SetHunting(bool on)
+        {
+            if (on == hunting) return;
+            hunting = on;
+            DateTime n = DateTime.Now;
+            if (on) { fxStart = n; fxEnd = DateTime.MinValue; }
+            else fxEnd = fxStart.AddSeconds(Math.Ceiling((n - fxStart).TotalSeconds / KirinFx.Cycle) * KirinFx.Cycle);
+            if (!Visible) return;
+            Place(lastAnchor, lastAvoid);
+            Kick();
+        }
+
+        // 그림에서 투명하지 않은 곳의 가운데
+        static PointF Middle(Bitmap b)
+        {
+            int x0 = b.Width, x1 = -1, y0 = b.Height, y1 = -1;
+            for (int y = 0; y < b.Height; y++)
+                for (int x = 0; x < b.Width; x++)
+                    if (b.GetPixel(x, y).A > 40) { x0 = Math.Min(x0, x); x1 = Math.Max(x1, x); y0 = Math.Min(y0, y); y1 = Math.Max(y1, y); }
+            return x1 < 0 ? new PointF(PetW / 2f, PetH / 2f) : new PointF((x0 + x1 + 1) / 2f * PetW / b.Width, (y0 + y1 + 1) / 2f * PetH / b.Height);
         }
 
         public void PlayEntrance()
@@ -147,7 +199,7 @@ namespace BuildAlimi
             Kick();
         }
 
-        // 스냅 확인용: 0 평소+말풍선 / 1 웃음+경험치 / 2 잠 / 3 보스방 놀람 / 4 올라오는 중 / 5 퐁
+        // 스냅 확인용: 0 평소+말풍선 / 1 웃음+경험치 / 2 잠 / 3 보스방 놀람 / 4 올라오는 중 / 5 퐁 / 6 사냥 중 기린
         public void DebugState(int k)
         {
             DateTime n = DateTime.Now;
@@ -158,6 +210,7 @@ namespace BuildAlimi
             if (k == 2) { lastActive = n.AddSeconds(-SleepSec - 5); Say("느에엥…", 4); }
             if (k == 3) { boss = true; surpriseUntil = n.AddSeconds(3); Say("느에엥?!", 3); }
             if (k == 4) born = n.AddSeconds(-0.35);
+            hunting = k == 6; debugT = k == 6 ? 1.1 : -1; fxEnd = DateTime.MinValue; if (fxShown != FxOn) Place(lastAnchor, lastAvoid);
             if (k == 5) { born = n.AddSeconds(-1.0); smileUntil = n.AddSeconds(2); }
             timer.Stop();
             Render();
@@ -190,7 +243,8 @@ namespace BuildAlimi
             }
             if (Asleep && bubble == null && (n - lastActive).TotalSeconds < SleepSec + 1.5) Say("느에엥…", 4);
             if (n >= bubbleUntil) bubble = null;
-            timer.Interval = Busy ? 60 : 500; // 쉴 땐 천천히 (자는 숨쉬기·살랑)
+            if (fxShown && !FxOn) { Place(lastAnchor, lastAvoid); return; } // 효과 끝 → 창을 원래 크기로
+            timer.Interval = FxOn ? 50 : Busy ? 60 : 500; // 쉴 땐 천천히 (자는 숨쉬기·살랑)
             Render();
         }
 
@@ -212,7 +266,8 @@ namespace BuildAlimi
                 using (Graphics g = Graphics.FromImage(bmp))
                 {
                     g.Clear(Color.Transparent);
-                    if (HasImages) Draw(g, W, H);
+                    g.TranslateTransform(fxL, fxT);
+                    if (HasImages) Draw(g, baseW, baseH);
                 }
                 if (DebugSavePath != null) { bmp.Save(DebugSavePath, ImageFormat.Png); DebugSavePath = null; }
                 Push(bmp);
@@ -226,6 +281,10 @@ namespace BuildAlimi
             g.PixelOffsetMode = PixelOffsetMode.Half;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+
+            double ft = debugT >= 0 ? debugT : (n - fxStart).TotalSeconds % KirinFx.Cycle;
+            PointF fe = FxCenter;
+            if (fxShown) KirinFx.Back(g, fe.X, fe.Y, 2 * s, ft, fxSide);
 
             // 표정
             int face = PNormal;
@@ -241,13 +300,13 @@ namespace BuildAlimi
             else if (age < 1.15) drop = -(int)Math.Round(3 * Math.Sin((age - 0.9) / 0.25 * Math.PI));
             if (face == PSleep) drop += ((int)(n.Ticks / TimeSpan.TicksPerMillisecond / 1000) % 2) * 2; // 자면서 들썩
 
-            int px = W - (PetW + 6) * s, py = H - (PetH - HideBottom) * s + drop * s;
+            int px = W - (PetW + 6) * s, py = H - PetH * s + drop * s;
             g.SetClip(new Rectangle(0, 0, W, H));
             bool high = false; // 시계가 왼쪽 아래를 차지하면 말풍선·경험치 글자를 위쪽에
             if (!avoidLocal.IsEmpty) { g.ExcludeClip(avoidLocal); high = avoidLocal.Top < H && avoidLocal.Right > px - 110 * s; }
 
-            // 팻말 (펫 뒤, 왼쪽)
-            if (sign.Length > 0)
+            // 팻말 (펫 뒤, 왼쪽). 기린이 도는 동안은 겹쳐서 안 그림 (굴 번호는 출력창 동그라미에 있음)
+            if (sign.Length > 0 && !fxShown)
             {
                 double wt = (n - wobbleAt).TotalSeconds;
                 float tilt = wt < 1.2 ? (float)(16 * Math.Sin(wt * Math.PI * 4) * (1 - wt / 1.2)) : 0f;
@@ -259,6 +318,13 @@ namespace BuildAlimi
 
             Bitmap pet = Img(face);
             g.DrawImage(pet, px, py, PetW * s, PetH * s);
+            if (fxShown)
+            {
+                Region clip = g.Clip;
+                g.ResetClip();
+                KirinFx.Front(g, fe.X, fe.Y, 2 * s, ft);
+                g.Clip = clip; clip.Dispose();
+            }
 
             // "퐁!" + 반짝
             if (age >= 0.85 && age < 2.4)
@@ -373,36 +439,23 @@ namespace BuildAlimi
     partial class MainForm
     {
         readonly PetForm pet = new PetForm();
-        readonly ToggleSwitch tPet = new ToggleSwitch();
         bool petShow = true, petEntered;
-        static readonly Rectangle OPet = new Rectangle(CX, 492, 432, 156);
 
         void BuildPetUi()
         {
-            tPet.Text = "출력창 펫 보이기 (내 캐릭)";
-            tPet.CheckedChanged += delegate { petShow = tPet.Checked; UpdatePet(); SaveSettings(); Invalidate(false); };
-            Put(tPet, POut, OPet.X + 16, OPet.Y + 48, 400, 24);
             overlay.LocationChanged += delegate { PlacePet(); };
             overlay.SizeChanged += delegate { PlacePet(); };
             overlay.VisibleChanged += delegate { UpdatePet(); };
             clock.SizeChanged += delegate { PlacePet(); };
         }
 
-        void PaintPetCard(Graphics g)
-        {
-            PaintCard(g, OPet, "출력창 펫", null);
-            bool has = pet.HasImages;
-            Theme.DrawText(g, has ? "출력창 위에서 내 캐릭이 같이 놀아요 — 경험치 오르면 웃고, 오래 쉬면 자요"
-                                  : "프로그램 옆 \"펫\" 폴더에 평소·웃음·잠·놀람.png 를 넣으면 나와요",
-                Theme.F(8.5f, FontStyle.Regular), Theme.Dim, Sc(OPet.X + 16, OPet.Y + 82, OPet.Width - 32, 40), StringAlignment.Near, StringAlignment.Near);
-            PaintPill(g, Sc(OPet.X + 16, OPet.Y + 120, 150, 22), has ? "펫 그림 있음" : "펫 그림 없음", has ? Theme.Good : Theme.Bad);
-        }
-
         void InitPet()
         {
             PetForm.SeedDefault();
             pet.LoadImages();
+            tPet.SetSub(pet.HasImages ? PetSub : PetNone);
             UpdatePet();
+            Invalidate(false);
         }
 
         void UpdatePet()
@@ -414,6 +467,9 @@ namespace BuildAlimi
                 pet.CaptureVisible = overlay.CaptureVisible;
                 pet.Show();
                 PlacePet();
+                pet.SetHunting(tracker.Hunting);
+                // 펫은 글자 창들 뒤로 (고리·구름이 글자를 덮지 않게)
+                foreach (Form f in new Form[] { overlay, clock, killForm, ytMini }) if (f.Visible) Native.SetWindowPos(f.Handle, (IntPtr)(-1), 0, 0, 0, 0, 0x13);
                 PetSync();
                 if (!petEntered) { petEntered = true; pet.PlayEntrance(); }
             }
@@ -425,6 +481,11 @@ namespace BuildAlimi
             if (!pet.Visible) return;
             Rectangle ob = StagePics.RealBounds(overlay);
             Rectangle anchor = YtMiniAnchor(ob);
+            if (killForm.Visible && !killMoved) // 처치 수가 시계 줄 오른쪽에 있으면 그 위에 섬
+            {
+                int top = Math.Min(anchor.Top, StagePics.RealBounds(killForm).Top + Theme.S(2));
+                anchor = Rectangle.FromLTRB(anchor.Left, top, anchor.Right, anchor.Bottom);
+            }
             pet.Place(anchor, clock.Visible ? StagePics.RealBounds(clock) : Rectangle.Empty);
         }
 
@@ -471,7 +532,7 @@ namespace BuildAlimi
             petShow = true; petEntered = true;
             pet.LoadImages();
             UpdateClock(); UpdatePet(); PlaceClock(); PlacePet();
-            string[] names = { "pet_normal.png", "pet_smile.png", "pet_sleep.png", "pet_boss.png", "pet_rise.png", "pet_pong.png" };
+            string[] names = { "pet_normal.png", "pet_smile.png", "pet_sleep.png", "pet_boss.png", "pet_rise.png", "pet_pong.png", "pet_hunt.png" };
             for (int k = 0; k < names.Length; k++)
             {
                 if (k == 3)
@@ -510,6 +571,26 @@ namespace BuildAlimi
             using (Bitmap b = new Bitmap(Width, Height)) { DrawToBitmap(b, new Rectangle(0, 0, Width, Height)); b.Save(Path.Combine(SnapDir, "page_out.png")); }
             ShowPage(PRecog); Application.DoEvents();
             using (Bitmap b = new Bitmap(Width, Height)) { DrawToBitmap(b, new Rectangle(0, 0, Width, Height)); b.Save(Path.Combine(SnapDir, "page_recog.png")); }
+            // 알림 화면: 전부 켠 모습 / 크게 / 하나만, 출력창 화면: 메뉴·꺼짐
+            ShowPage(PVoice);
+            tMagiVoice.Checked = tMagiNum.Checked = tMagiBar.Checked = tMagiParty.Checked = true;
+            // 실제로 창에 그려진 모습 그대로 (DrawToBitmap은 겹친 버튼 순서가 거꾸로 나옴)
+            Action<Control, string> shotOf = delegate(Control c, string n)
+            {
+                for (int i = 0; i < 6; i++) { Application.DoEvents(); System.Threading.Thread.Sleep(40); }
+                using (Bitmap b = new Bitmap(c.Width, c.Height))
+                {
+                    using (Graphics g = Graphics.FromImage(b)) { IntPtr dc = g.GetHdc(); Native.PrintWindow(c.Handle, dc, 2); g.ReleaseHdc(dc); }
+                    b.Save(Path.Combine(SnapDir, n));
+                }
+            };
+            Action<string> shotPage = delegate(string n) { shotOf(this, n); };
+            shotPage("page_alarm_all.png");
+            ZoomMagi(false, 200); ZoomMagi(true, 200); tMagiParty.Checked = false; shotPage("page_alarm_big.png");
+            ZoomMagi(false, 100); ZoomMagi(true, 100); cMagi.Checked = false; shotPage("page_alarm_par.png");
+            cMagi.Checked = true; tMagiVoice.Checked = tMagiNum.Checked = tMagiBar.Checked = false;
+            ShowPage(POut); tShow.Checked = false; shotPage("page_out_off.png"); tShow.Checked = true;
+            shotPage("page_out_on.png"); ShowSkillMenu(); shotOf(skillMenu, "page_out_menu.png"); skillMenu.Close();
             ytItems.Clear(); ytCur = -1; ytPlaying = false;
             pet.Hide();
             SelectGround(BuildData.Grounds[0]);

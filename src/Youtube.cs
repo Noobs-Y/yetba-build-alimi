@@ -323,7 +323,7 @@ namespace BuildAlimi
 
         public void Place(Rectangle overlayRect)
         {
-            int h = Theme.S(30);
+            int h = Theme.S(36);
             Bounds = new Rectangle(overlayRect.Left, overlayRect.Top - h - Theme.S(3), overlayRect.Width, h);
             Render();
         }
@@ -332,31 +332,40 @@ namespace BuildAlimi
         {
             int W = Width, H = Height;
             if (W < 10 || H < 6) return;
+            float u = Theme.Scale, w = W / u, h = H / u;
+            FontFamily ff = MainFont.FontFamily;
             using (var bmp = new Bitmap(W, H, PixelFormat.Format32bppArgb))
             {
                 using (Graphics g = Graphics.FromImage(bmp))
                 {
-                    g.Clear(Color.Transparent);
-                    Theme.Smooth(g);
-                    g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
-                    RectangleF r = new RectangleF(0.5f, 0.5f, W - 1.5f, H - 1.5f);
-                    int a = (int)(Math.Max(BgAlpha, 55) * 2.55f);
-                    using (var b = Theme.Grad(r, Color.FromArgb(a, Theme.Mix(BgColor, Color.White, 0.07f)), Color.FromArgb(a, BgColor), 90f)) Theme.FillRound(g, r, H / 2f, b);
-                    using (var b = Theme.Grad(r, Theme.A(Theme.Gold, 170), Theme.A(Theme.Orange, 170), 0f))
-                    using (var p = new Pen(b, Theme.S(1.2f))) Theme.StrokeRound(g, r, H / 2f, p);
-                    // ♫ 제목
-                    RectangleF tr = new RectangleF(Theme.S(10), 0, Btn(0).Left - Theme.S(14), H);
-                    Theme.DrawText(g, (Playing ? "♫  " : "❚❚  ") + (Title.Length > 0 ? Title : "불러오는 중…"), Theme.F(8.5f, FontStyle.Bold), TextColor, tr, StringAlignment.Near, StringAlignment.Center);
+                    Deco.Begin(g);
+                    g.ScaleTransform(u, u);
+                    Deco.Plate(g, 3, 2, w - 6, h - 6);
+                    float m = (h - 2) / 2;
+                    Deco.Text(g, ff, "♪", 14, m + 6, 15, Playing ? Deco.Gold : Deco.Faded, 0);
+                    float tx = 34, tw = Btn(0).Left / u - 6 - tx;
+                    if (tw > 20) Deco.Text(g, ff, Deco.Cut(ff, Title.Length > 0 ? Title : "불러오는 중…", 13, tw), tx, m + 5, 13, Deco.Cream, 0);
                     for (int i = 0; i < 4; i++)
                     {
-                        Rectangle br = Btn(i);
-                        if (i == hoverBtn) using (var b = new SolidBrush(Color.FromArgb(70, 255, 255, 255))) Theme.FillRound(g, br, br.Height / 2f, b);
-                        string t = i == 0 ? "⏮" : i == 1 ? (Playing ? "⏸" : "▶") : i == 2 ? "⏭" : "영상 ▴";
-                        Theme.DrawText(g, t, Theme.F(i == 3 ? 8f : 9f, FontStyle.Bold), i == hoverBtn ? Theme.Gold : Color.White, br, StringAlignment.Center, StringAlignment.Center);
+                        Rectangle r = Btn(i);
+                        float c = (r.X + r.Width / 2f) / u;
+                        Color col = i == hoverBtn ? Deco.Gold : i == 3 ? Deco.Label : Deco.Cream;
+                        if (i == 3) { Deco.Text(g, ff, "영상 ▲", c, m + 4.5f, 12, col, 1); continue; }
+                        using (var b = new SolidBrush(col))
+                        {
+                            if (i == 1 && Playing) { g.FillRectangle(b, c - 5, m - 6, 3.6f, 12); g.FillRectangle(b, c + 1.4f, m - 6, 3.6f, 12); }
+                            else if (i == 1) g.FillPolygon(b, new[] { new PointF(c - 4, m - 6), new PointF(c + 6, m), new PointF(c - 4, m + 6) });
+                            else
+                            {
+                                int d = i == 0 ? -1 : 1;
+                                g.FillPolygon(b, new[] { new PointF(c - d * 6, m - 5), new PointF(c, m), new PointF(c - d * 6, m + 5) });
+                                g.FillPolygon(b, new[] { new PointF(c, m - 5), new PointF(c + d * 6, m), new PointF(c, m + 5) });
+                                g.FillRectangle(b, d > 0 ? c + 6 : c - 8, m - 5, 2, 10);
+                            }
+                        }
                     }
                 }
-                if (DebugSavePath != null) { bmp.Save(DebugSavePath, ImageFormat.Png); DebugSavePath = null; }
-                Push(bmp);
+                Finish(bmp);
             }
         }
     }

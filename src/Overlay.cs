@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
@@ -17,7 +18,7 @@ namespace BuildAlimi
         public bool ShowNext = true, ShowClock = true;
         public Color TextColor = Color.FromArgb(255, 236, 140);
         public Color BgColor = Color.FromArgb(12, 13, 20);
-        public int BgAlpha = 78; // %
+        public int BgAlpha = 0; // 글자 뒤 어둡게 % (0 = 바탕 없음)
         public Font MainFont = new Font(Theme.FontName, 18f, FontStyle.Bold);
 
         protected bool locked; bool rendering;
@@ -117,23 +118,11 @@ namespace BuildAlimi
         protected override void OnPaint(PaintEventArgs e) { }
         protected override void OnPaintBackground(PaintEventArgs e) { }
 
-        Color AccA { get { return Def != null ? Def.A : Theme.Gold; } }
-        Color AccB { get { return Def != null ? Def.B : Theme.Orange; } }
-
         protected static GraphicsPath TextPath(string s, Font f, float emPx, RectangleF rect, StringFormat sf)
         {
             var p = new GraphicsPath();
             p.AddString(s, f.FontFamily, (int)f.Style, emPx, rect, sf);
             return p;
-        }
-
-        // 테두리 + 그림자 + 그라데이션 채움 텍스트
-        protected static void DrawFancyText(Graphics g, GraphicsPath p, float emPx, Color top, Color bottom, Color glow, RectangleF box)
-        {
-            if (glow.A > 0)
-                using (var gp = new Pen(glow, emPx * 0.34f) { LineJoin = LineJoin.Round }) g.DrawPath(gp, p);
-            using (var sp = new Pen(Color.FromArgb(230, 0, 0, 0), Math.Max(2f, emPx * 0.15f)) { LineJoin = LineJoin.Round }) g.DrawPath(sp, p);
-            using (var b = Theme.Grad(box, top, bottom, 90f)) g.FillPath(b, p);
         }
 
         public void Render()
@@ -145,188 +134,128 @@ namespace BuildAlimi
             finally { rendering = false; }
         }
 
+        // 큰 글씨 색: 글자 색을 안 바꿨으면(예전 기본 노랑) 새 모양의 크림색
+        protected Color MainColor { get { return TextColor.R == 255 && TextColor.G == 236 && TextColor.B == 140 ? Deco.Cream : TextColor; } }
+
+        // 창 바탕: 평소엔 없음. "글자 뒤 어둡게"를 올렸으면 그만큼, 고정을 풀었으면 잡을 수 있게 옅은 칸 + 점선
+        protected void DrawBack(Graphics g, int W, int H, bool free, int minAlpha, bool grip)
+        {
+            var r = new RectangleF(1, 1, W - 2.5f, H - 2.5f);
+            float rad = Theme.S(9);
+            int a = Math.Max(minAlpha, (int)(BgAlpha * 2.55f));
+            if (free) a = Math.Max(a, 70);
+            if (a > 0) using (var b = new SolidBrush(Theme.A(BgColor, a))) Theme.FillRound(g, r, rad, b);
+            if (!free) return;
+            using (var p = new Pen(Color.FromArgb(210, 232, 172, 108), 1.2f) { DashStyle = DashStyle.Dash }) Theme.StrokeRound(g, RectangleF.Inflate(r, -1, -1), rad, p);
+            if (grip)
+                using (var b = new SolidBrush(Color.FromArgb(230, 242, 192, 122)))
+                    for (int i = -1; i <= 1; i++) g.FillEllipse(b, W - Theme.S(7) - 2, H / 2f + i * Theme.S(6) - 2, 4, 4);
+        }
+
+        // 화면에 띄우지 않고 그림만 (메인 창 미리보기)
+        bool shooting; Bitmap shot;
+        public Bitmap Shot()
+        {
+            if (rendering) return null;
+            rendering = shooting = true; shot = null;
+            try { RenderCore(); }
+            catch { }
+            finally { rendering = shooting = false; }
+            Bitmap b = shot; shot = null; return b;
+        }
+
+        protected void Finish(Bitmap bmp)
+        {
+            if (shooting) { shot = (Bitmap)bmp.Clone(); return; }
+            if (DebugSavePath != null) { bmp.Save(DebugSavePath, ImageFormat.Png); DebugSavePath = null; }
+            Push(bmp);
+        }
+
         protected virtual void RenderCore()
         {
             int W = Math.Max(MinimumSize.Width, Width);
-            float em = MainFont.SizeInPoints * Theme.Dpi / 72f;
-            float pad = em * 0.7f;
-            float smallPx = Math.Max(10f, em * 0.5f);
-            Color ca = AccA, cb = AccB;
+            float u = Deco.Unit(MainFont, W, 250), w = W / u;
+            FontFamily ff = MainFont.FontFamily;
             BuildDef def = Def;
             bool show = Mode == ModeShow && def != null && def.Has(Stage);
 
-            string badge = def != null ? def.Ground + " · " + def.Name : "빌드알리미";
-            string stageTxt = show ? StageCode.Title(Stage) : "";
-            string main;
-            float mainEm = em;
+            string badge = def != null ? def.Ground + " · " + def.Name : "빌드알리미", main, next = null;
+            float big = 36, min = 24;
             if (show) main = def.Get(Stage);
-            else if (Mode == ModeSelect) { main = "빌드를 선택하세요"; mainEm = em * 0.72f; }
-            else if (Mode == ModeRegion) { main = "맵 이름 위치를 설정하세요"; mainEm = em * 0.72f; }
-            else main = "대기중" + new string('·', 1 + DateTime.Now.Second % 3);
-            string next = null;
-            if (show && ShowNext)
+            else { big = 28; min = 15; main = Mode == ModeSelect ? "빌드를 선택하세요" : Mode == ModeRegion ? "맵 이름 위치를 설정하세요" : "대기중"; }
+            int ns = show ? def.NextStage(Stage) : -1;
+            if (show && ShowNext) next = ns >= 0 ? StageCode.Title(ns) + " " + def.Get(ns) : "마지막 굴!";
+
+            // ── 자리 잡기: 동그라미 오른쪽에 [사냥터·빌드] [지금 할 것] [다음] ──
+            const float M = 110;
+            float avail = w - M - 10;
+            float bigPx = Deco.Fit(ff, main, big, min, avail);
+            List<string> lines = Deco.Wrap(ff, main, bigPx, avail);
+            float badgePx = Deco.Fit(ff, badge, 14, 9, avail);
+            float y0 = 25, yMain = y0 + bigPx * 1.02f + 2, yEnd = yMain + (lines.Count - 1) * bigPx * 1.2f, nextPx = 17, tagW = 0;
+            List<string> nextLines = null;
+            if (next != null)
             {
-                int ns = def.NextStage(Stage);
-                next = ns >= 0 ? StageCode.Title(ns) + "  " + def.Get(ns) : "마지막 굴!";
+                if (ns >= 0) tagW = Deco.Width(ff, "다음", 14) + 8;
+                nextPx = Deco.Fit(ff, next, 17, 14, avail - tagW);
+                nextLines = Deco.Wrap(ff, next, nextPx, avail - tagW);
+                yEnd += 28 + (nextLines.Count - 1) * nextPx * 1.25f;
             }
+            float shift = Math.Max(0, (92 - yEnd) / 2); // 줄이 적으면 동그라미 가운데에 맞춤
+            float cy = Math.Max(53, (yEnd + 14) / 2);
+            int H = (int)Math.Ceiling(Math.Max(106, yEnd + 14) * u);
 
-            using (var sf = new StringFormat(StringFormat.GenericTypographic))
-            using (var measureBmp = new Bitmap(1, 1))
-            using (var mg = Graphics.FromImage(measureBmp))
-            using (var smallFont = new Font(MainFont.FontFamily, smallPx, FontStyle.Bold, GraphicsUnit.Pixel))
-            using (var mainFont = new Font(MainFont.FontFamily, mainEm, MainFont.Style, GraphicsUnit.Pixel))
-            using (var nextFont = new Font(MainFont.FontFamily, em * 0.62f, MainFont.Style, GraphicsUnit.Pixel))
+            using (var bmp = new Bitmap(W, H, PixelFormat.Format32bppArgb))
             {
-                sf.FormatFlags &= ~StringFormatFlags.NoWrap;
-                float innerW = W - pad * 2;
+                using (Graphics g = Graphics.FromImage(bmp))
+                {
+                    Deco.Begin(g);
+                    DrawBack(g, W, H, !locked, 0, true);
+                    g.ScaleTransform(u, u);
 
-                // ── 레이아웃 계산 ──
-                float y = pad;
-                float hdrH = smallPx * 1.75f;
-                float yHdr = y;
-                y += hdrH + em * 0.4f;
-                SizeF mainSz = mg.MeasureString(main, mainFont, (int)innerW, sf);
-                float yMain = y;
-                y += mainSz.Height + em * 0.2f;
-                float yNext = 0, nextH = 0, nextTagW = 0;
-                if (next != null)
-                {
-                    nextTagW = mg.MeasureString("NEXT", smallFont, 1000, sf).Width + smallPx * 1.0f;
-                    nextH = Math.Max(mg.MeasureString(next, nextFont, (int)Math.Max(10, innerW - nextTagW - em * 0.4f), sf).Height, smallPx * 1.5f);
-                    yNext = y + em * 0.1f;
-                    y = yNext + nextH + em * 0.1f;
-                }
-                float barH = Math.Max(4f, em * 0.2f), yBar = 0;
-                if (show)
-                {
-                    yBar = y + em * 0.3f;
-                    y = yBar + barH;
-                }
-                y += pad;
-                int H = (int)Math.Ceiling(y);
+                    // 굴이 바뀌면 동그라미 둘레가 잠깐 환해짐
+                    double ft = (DateTime.Now - flashStart).TotalSeconds / FlashSec;
+                    float k = ft >= 0 && ft < 1 ? (float)((1 - ft) * (1 - ft)) : 0;
+                    if (k > 0) Deco.Glow(g, 52, cy, 52 + 6 * (1 - k), Theme.Hex(0xFFD98A), (int)(255 * k));
 
-                using (var bmp = new Bitmap(W, H, PixelFormat.Format32bppArgb))
-                {
-                    using (Graphics g = Graphics.FromImage(bmp))
+                    double prog = 0;
+                    if (show)
                     {
-                        g.SmoothingMode = SmoothingMode.AntiAlias;
-                        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
-                        g.Clear(Color.Transparent);
-
-                        RectangleF panel = new RectangleF(1, 1, W - 2.5f, H - 2.5f);
-                        float rad = em * 0.6f;
-                        int a = (int)(BgAlpha * 2.55f);
-                        if (!locked) a = Math.Max(a, 40);
-
-                        // 배경
-                        if (a > 0)
-                        {
-                            using (var b = Theme.Grad(panel, Color.FromArgb(a, Theme.Mix(BgColor, Color.White, 0.07f)), Color.FromArgb(a, BgColor), 90f))
-                                Theme.FillRound(g, panel, rad, b);
-                            using (var b = Theme.Grad(panel, Theme.A(ca, a * 40 / 255), Color.FromArgb(0, cb), 25f))
-                                Theme.FillRound(g, panel, rad, b);
-                            using (var b = Theme.Grad(panel, Theme.A(ca, Math.Min(220, a + 60)), Theme.A(cb, Math.Min(220, a + 60)), 0f))
-                            using (var p = new Pen(b, Math.Max(1.2f, em * 0.06f))) Theme.StrokeRound(g, panel, rad, p);
-                        }
-
-                        // 굴 변경 플래시
-                        double ft = (DateTime.Now - flashStart).TotalSeconds / FlashSec;
-                        if (ft >= 0 && ft < 1)
-                        {
-                            float k = (float)(1 - ft);
-                            k = k * k;
-                            using (var b = Theme.Grad(panel, Theme.A(ca, (int)(90 * k)), Theme.A(cb, 0), 90f)) Theme.FillRound(g, panel, rad, b);
-                            for (int i = 3; i >= 1; i--)
-                                using (var p = new Pen(Theme.A(Theme.Mix(ca, Color.White, 0.3f), (int)(255 * k / i)), em * 0.07f * i))
-                                    Theme.StrokeRound(g, RectangleF.Inflate(panel, -em * 0.035f * i, -em * 0.035f * i), rad, p);
-                        }
-
-                        // ── 헤더: 빌드 배지 / 굴 / 시계 ──
-                        float bw = mg.MeasureString(badge, smallFont, 1000, sf).Width + smallPx * 1.3f;
-                        RectangleF pill = new RectangleF(pad, yHdr, bw, hdrH);
-                        using (var b = Theme.Grad(pill, ca, cb, 0f)) Theme.FillRound(g, pill, hdrH / 2, b);
-                        using (var p = TextPath(badge, smallFont, smallPx, new RectangleF(pill.X + smallPx * 0.65f, pill.Y + (hdrH - smallPx * 1.15f) / 2 + smallPx * 0.08f, bw, hdrH), sf))
-                        {
-                            using (var sp = new Pen(Color.FromArgb(90, 0, 0, 0), smallPx * 0.18f) { LineJoin = LineJoin.Round }) g.DrawPath(sp, p);
-                            g.FillPath(Brushes.White, p);
-                        }
-                        float hx = pill.Right + smallPx * 0.6f;
-                        if (stageTxt.Length > 0)
-                        {
-                            float sPx = smallPx * 1.25f;
-                            using (var sfnt = new Font(MainFont.FontFamily, sPx, FontStyle.Bold, GraphicsUnit.Pixel))
-                            using (var p = TextPath(stageTxt, sfnt, sPx, new RectangleF(hx, yHdr + (hdrH - sPx * 1.15f) / 2, 1000, hdrH * 2), sf))
-                                DrawFancyText(g, p, sPx, Theme.Mix(ca, Color.White, 0.55f), ca, Color.Empty, new RectangleF(hx, yHdr, 100, hdrH));
-                        }
-
-                        // ── 메인 텍스트 ──
-                        RectangleF mr = new RectangleF(pad, yMain, innerW, mainSz.Height + 4);
-                        using (var p = TextPath(main, mainFont, mainEm, mr, sf))
-                        {
-                            Color top, bot, glow;
-                            if (show) { top = Theme.Mix(TextColor, Color.White, 0.45f); bot = TextColor; glow = Theme.A(ca, 70); }
-                            else { top = Theme.Mix(TextColor, Color.Gray, 0.35f); bot = Theme.Mix(TextColor, Color.Gray, 0.55f); glow = Color.Empty; }
-                            DrawFancyText(g, p, mainEm, top, bot, glow, mr);
-                        }
-
-                        // ── 다음 단계 ──
-                        if (next != null)
-                        {
-                            RectangleF tag = new RectangleF(pad, yNext + (Math.Min(nextH, em * 0.62f * 1.3f) - smallPx * 1.5f) / 2, nextTagW, smallPx * 1.5f);
-                            using (var b = new SolidBrush(Theme.A(ca, 50))) Theme.FillRound(g, tag, tag.Height / 2, b);
-                            using (var pn = new Pen(Theme.A(ca, 200), 1.2f)) Theme.StrokeRound(g, tag, tag.Height / 2, pn);
-                            using (var p = TextPath("NEXT", smallFont, smallPx * 0.85f, new RectangleF(tag.X + smallPx * 0.5f, tag.Y + smallPx * 0.25f, nextTagW, tag.Height), sf))
-                                using (var b = new SolidBrush(Theme.Mix(ca, Color.White, 0.5f))) g.FillPath(b, p);
-
-                            float nx = tag.Right + em * 0.35f;
-                            RectangleF nr = new RectangleF(nx, yNext, W - pad - nx, nextH + 4);
-                            using (var p = TextPath(next, nextFont, em * 0.62f, nr, sf))
-                            {
-                                Color c = Theme.Mix(TextColor, Color.FromArgb(190, 195, 210), 0.55f);
-                                DrawFancyText(g, p, em * 0.62f, c, Theme.Mix(c, Color.Gray, 0.25f), Color.Empty, nr);
-                            }
-                        }
-
-                        // ── 진행 바 (2~20굴) ──
-                        if (show)
-                        {
-                            var keys = new System.Collections.Generic.List<int>(def.Steps.Keys);
-                            int n = keys.Count;
-                            int curKey = def.KeyOf(Stage);
-                            float gap = Math.Max(n > 30 ? 1f : 2f, em * (n > 30 ? 0.04f : 0.09f));
-                            float sw = (innerW - gap * (n - 1)) / n;
-                            for (int i = 0; i < n; i++)
-                            {
-                                int st = keys[i];
-                                RectangleF sr = new RectangleF(pad + i * (sw + gap), yBar, sw, barH);
-                                Color c;
-                                float pos = n > 1 ? i / (float)(n - 1) : 0f;
-                                if (st < curKey) c = Theme.Mix(ca, cb, pos);
-                                else if (st == curKey) c = Theme.Mix(Theme.Mix(ca, cb, pos), Color.White, 0.45f);
-                                else c = Color.FromArgb(Math.Max(45, a / 3), 255, 255, 255);
-                                if (st == curKey)
-                                {
-                                    RectangleF gl = RectangleF.Inflate(sr, gap * 0.8f, gap * 0.8f);
-                                    using (var b = new SolidBrush(Theme.A(ca, 90))) Theme.FillRound(g, gl, gl.Height / 2, b);
-                                }
-                                using (var b = new SolidBrush(c)) Theme.FillRound(g, sr, barH / 2, b);
-                            }
-                        }
-
-                        // ── 고정 해제 표시 (이동/크기조절 핸들) ──
-                        if (!locked)
-                        {
-                            using (var p = new Pen(Color.FromArgb(150, 255, 255, 255), 1f) { DashStyle = DashStyle.Dash })
-                                Theme.StrokeRound(g, RectangleF.Inflate(panel, -3, -3), rad, p);
-                            float gx = W - Theme.S(7), gy = H / 2f;
-                            using (var b = new SolidBrush(Color.FromArgb(200, 255, 255, 255)))
-                                for (int i = -1; i <= 1; i++) g.FillEllipse(b, gx - 2, gy + i * Theme.S(6) - 2, 4, 4);
-                        }
+                        int i = 0, n = def.Steps.Count, key = def.KeyOf(Stage);
+                        foreach (int s in def.Steps.Keys) { i++; if (s == key) { prog = i / (double)n; break; } }
                     }
-                    if (DebugSavePath != null) { bmp.Save(DebugSavePath, ImageFormat.Png); DebugSavePath = null; }
-                    Push(bmp);
+                    Deco.Seal(g, 52, cy, 43, prog);
+                    if (!show) Deco.Text(g, ff, "···", 52, cy + 8, 30, Deco.Label, 1);
+                    else if (StageCode.IsNamed(Stage))
+                    {
+                        // 이름 맵(레이드): 이름을 한두 줄로
+                        string nm = StageCode.NameOf(Stage);
+                        int half = (nm.Length + 1) / 2;
+                        string[] parts = nm.Length > 3 ? new[] { nm.Substring(0, half), nm.Substring(half) } : new[] { nm };
+                        float px = 20;
+                        foreach (string s in parts) px = Math.Min(px, Deco.Fit(ff, s, 20, 9, 54));
+                        for (int i = 0; i < parts.Length; i++) Deco.Text(g, ff, parts[i], 52, cy + px * 0.36f + (i - (parts.Length - 1) / 2f) * px * 1.15f, px, Theme.Hex(0xFFE79A), 1);
+                    }
+                    else
+                    {
+                        string num = StageCode.Label(Stage);
+                        float px = Deco.Fit(ff, num, 38, 12, 56);
+                        Deco.Text(g, ff, num, 52, cy + 9 - (38 - px) * 0.18f, px, Theme.Hex(0xFFE79A), 1);
+                        Deco.Text(g, ff, "굴", 52, cy + 25, 12.5f, Deco.Cream, 1);
+                    }
+
+                    Deco.Text(g, ff, badge, M, y0 + shift, badgePx, Deco.Label, 0);
+                    float y = yMain + shift;
+                    if (Mode == ModeWait && !show) main = lines[0] += new string('·', 1 + DateTime.Now.Second % 3);
+                    foreach (string s in lines) { Deco.Text(g, ff, s, M, y, bigPx, k > 0 ? Theme.Mix(MainColor, Color.White, k) : MainColor, 0); y += bigPx * 1.2f; }
+                    if (nextLines != null)
+                    {
+                        y += 28 - bigPx * 1.2f;
+                        if (ns >= 0) Deco.Text(g, ff, "다음", M, y, 14, Deco.Label, 0);
+                        foreach (string s in nextLines) { Deco.Text(g, ff, s, M + tagW, y, nextPx, ns >= 0 ? Deco.White : Deco.Gold, 0); y += nextPx * 1.25f; }
+                    }
                 }
+                Finish(bmp);
             }
         }
 

@@ -247,6 +247,7 @@ namespace BuildAlimi
                                 float w = m ? lwMain : lw;
                                 // 색만 켰을 때 메인 줄은 조금 더 진하게
                                 if (fill) g.FillRectangle(m && !line ? bMain : b, c.X + gap, c.Y + gap, c.Width - gap * 2, c.Height - gap * 2);
+                                if (line) using (var under = new Pen(Color.FromArgb(110, 20, 8, 2), w + 1.6f)) g.DrawRectangle(under, c.X + gap + w / 2, c.Y + gap + w / 2, c.Width - gap * 2 - w, c.Height - gap * 2 - w);
                                 if (line) g.DrawRectangle(m ? penMain : pen, c.X + gap + w / 2, c.Y + gap + w / 2, c.Width - gap * 2 - w, c.Height - gap * 2 - w);
                             }
                     }
@@ -334,138 +335,76 @@ namespace BuildAlimi
 
         protected override void RenderCore()
         {
-            float em = MainFont.SizeInPoints * Theme.Dpi / 72f * 0.62f;
-            float pad = em * 0.7f, rowH = em * 1.55f, smallPx = Math.Max(10f, em * 0.82f);
-            Color ca = Theme.Gold, cb = Theme.Orange;
-            float togW = em * 2.1f, togGap = em * 0.25f; // 줄 오른쪽 [선] [색] 체크칸
-            int W = (int)Math.Ceiling(Math.Max(em * 8.2f + togW * 2 + togGap * 2, em * (!moveLocked ? 11.5f : Status != null ? 10.5f : 0f)));
+            float u = Deco.Unit(MainFont, 0, 0) * 0.83f, w = Status != null || !moveLocked ? 240 : 232, L = 8, R = w - 8;
+            FontFamily ff = MainFont.FontFamily;
+            const float RowH = 31, BtnH = 25, TogW = 44;
+            int W = (int)Math.Ceiling(w * u);
             btns.Clear();
+            Func<float, float, float, float, RectangleF> box = (x, y0, bw, bh) => new RectangleF(x * u, y0 * u, bw * u, bh * u);
 
-            float y = pad * 0.8f;
-            float titleY = y;
-            y += rowH * 0.9f;
-            headH = y;
-            float statusY = 0;
-            if (Status != null) { statusY = y; y += rowH * 0.8f; }
+            float y = 40, statusY = 0;
+            headH = y * u;
+            if (Status != null) { statusY = y; y += 22; }
             foreach (SkillDef s in SkillRange.All)
             {
-                float fx = W - pad * 0.5f - togW, lx = fx - togGap - togW;
-                btns.Add(new Btn { R = new RectangleF(pad * 0.5f, y, lx - togGap - pad * 0.5f, rowH), Kind = KSkill, Skill = s.Name });
-                btns.Add(new Btn { R = new RectangleF(lx, y, togW, rowH), Kind = KLine, Skill = s.Name, Mark = "선" });
-                btns.Add(new Btn { R = new RectangleF(fx, y, togW, rowH), Kind = KFill, Skill = s.Name, Mark = "색" });
-                y += rowH;
+                float fx = R - TogW, lx = fx - TogW - 4;
+                btns.Add(new Btn { R = box(3, y, lx - 6, RowH), Kind = KSkill, Skill = s.Name });
+                btns.Add(new Btn { R = box(lx, y + 3, TogW, BtnH), Kind = KLine, Skill = s.Name, Mark = "선" });
+                btns.Add(new Btn { R = box(fx, y + 3, TogW, BtnH), Kind = KFill, Skill = s.Name, Mark = "색" });
+                y += RowH;
             }
-            float bs = rowH * 0.82f, bgap = em * 0.2f;
-            float[] adjRows = new float[3];
+            float adjY = y + 8;
+            const float Bw = 33, Bg = 4;
+            float bx = R - Bw * 4 - Bg * 3;
             if (!moveLocked)
             {
-                y += em * 0.4f;
-                for (int i = 0; i < 3; i++) { adjRows[i] = y; y += rowH; }
-                float bx = W - pad - bs * 4 - bgap * 3;
-                string[] arrows = { "◀", "▶", "▲", "▼" };
+                string[] arrows = { "←", "→", "↑", "↓" };
                 int[][] d = { new[] { -1, 0 }, new[] { 1, 0 }, new[] { 0, -1 }, new[] { 0, 1 } };
-                    for (int i = 0; i < 4; i++)
-                {
-                    float x = bx + i * (bs + bgap);
-                    btns.Add(new Btn { R = new RectangleF(x, adjRows[0] + (rowH - bs) / 2, bs, bs), Kind = KMove, Dx = d[i][0], Dy = d[i][1], Mark = arrows[i] });
-                }
-                btns.Add(new Btn { R = new RectangleF(bx, adjRows[2] + (rowH - bs) / 2, bs * 4 + bgap * 3, bs), Kind = KShape, Mark = "클릭" });
-                btns.Add(new Btn { R = new RectangleF(bx, adjRows[1] + (rowH - bs) / 2, bs, bs), Kind = KSize, Dt = -5, Mark = "-" });
-                btns.Add(new Btn { R = new RectangleF(bx + 3 * (bs + bgap), adjRows[1] + (rowH - bs) / 2, bs, bs), Kind = KSize, Dt = 5, Mark = "+" });
+                for (int i = 0; i < 4; i++) btns.Add(new Btn { R = box(bx + i * (Bw + Bg), adjY + 3, Bw, BtnH), Kind = KMove, Dx = d[i][0], Dy = d[i][1], Mark = arrows[i] });
+                btns.Add(new Btn { R = box(bx, adjY + RowH + 3, Bw, BtnH), Kind = KSize, Dt = -5, Mark = "-" });
+                btns.Add(new Btn { R = box(bx + 3 * (Bw + Bg), adjY + RowH + 3, Bw, BtnH), Kind = KSize, Dt = 5, Mark = "+" });
+                btns.Add(new Btn { R = box(bx, adjY + RowH * 2 + 3, R - bx, BtnH), Kind = KShape, Mark = "클릭" });
+                y = adjY + RowH * 3;
             }
-            y += pad * 0.6f;
-            int H = (int)Math.Ceiling(y);
+            int H = (int)Math.Ceiling((y + 6) * u);
 
-            using (var sf = new StringFormat(StringFormat.GenericTypographic) { FormatFlags = StringFormatFlags.NoWrap })
-            using (var fItem = new Font(MainFont.FontFamily, em, FontStyle.Bold, GraphicsUnit.Pixel))
-            using (var fSmall = new Font(MainFont.FontFamily, smallPx, FontStyle.Bold, GraphicsUnit.Pixel))
             using (var bmp = new Bitmap(W, H, PixelFormat.Format32bppArgb))
             {
                 using (Graphics g = Graphics.FromImage(bmp))
                 {
-                    g.SmoothingMode = SmoothingMode.AntiAlias;
-                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                    g.Clear(Color.Transparent);
-                    RectangleF panel = new RectangleF(1, 1, W - 2.5f, H - 2.5f);
-                    float rad = em * 0.6f;
-                    int a = Math.Max(3, (int)(BgAlpha * 2.55f)); // 0이어도 클릭은 받게 아주 조금은 칠함
-                    if (!moveLocked) a = Math.Max(a, 40);
-                    using (var b = Theme.Grad(panel, Color.FromArgb(a, Theme.Mix(BgColor, Color.White, 0.07f)), Color.FromArgb(a, BgColor), 90f))
-                        Theme.FillRound(g, panel, rad, b);
-                    if (a > 10)
-                        using (var b = Theme.Grad(panel, Theme.A(ca, Math.Min(220, a + 60)), Theme.A(cb, Math.Min(220, a + 60)), 0f))
-                        using (var p = new Pen(b, Math.Max(1.2f, em * 0.08f))) Theme.StrokeRound(g, panel, rad, p);
-
-                    Color lc = Theme.Mix(ca, Color.White, 0.35f);
-                    Label(g, "스킬 범위", fSmall, smallPx, new RectangleF(pad, titleY + (rowH * 0.9f - smallPx * 1.15f) / 2, W, rowH), lc, sf);
-                    if (Status != null)
-                        Label(g, Status, fSmall, smallPx * 0.9f, new RectangleF(pad, statusY + (rowH * 0.8f - smallPx * 1.05f) / 2, W - pad * 2, rowH), Color.FromArgb(255, 150, 120), sf);
-
-                    Color txt = Theme.Mix(TextColor, Color.White, 0.25f), dim = Color.FromArgb(150, 155, 170);
-                    foreach (Btn btn in btns)
+                    Deco.Begin(g);
+                    DrawBack(g, W, H, !moveLocked, 3, false); // 바탕이 없어도 클릭은 받게 아주 조금은 칠함
+                    g.ScaleTransform(u, u);
+                    Deco.Text(g, ff, "스킬 범위", L, 22, 17, Deco.Gold, 0);
+                    Deco.Rule(g, L, 32, R - L);
+                    if (Status != null) Deco.Text(g, ff, Status, L, statusY + 15, Deco.Fit(ff, Status, 14, 9, R - L), Color.FromArgb(255, 150, 120), 0);
+                    foreach (Btn b in btns)
                     {
-                        if (btn.Kind == KLine || btn.Kind == KFill)
+                        RectangleF r = new RectangleF(b.R.X / u, b.R.Y / u, b.R.Width / u, b.R.Height / u);
+                        if (b.Kind == KSkill)
                         {
-                            SkillDef ts = SkillRange.Find(btn.Skill);
-                            bool skillOn = On.Contains(ts.Name), chk = (btn.Kind == KLine ? Line : Fill).Contains(ts.Name);
-                            float ss2 = em * 0.75f, bx2 = btn.R.X, by2 = btn.R.Y + (rowH - ss2) / 2;
-                            int al = skillOn ? 230 : 120;
-                            using (var p = new Pen(Color.FromArgb(al, 200, 205, 215), Math.Max(1.2f, ss2 * 0.12f))) g.DrawRectangle(p, bx2, by2, ss2, ss2);
-                            if (chk)
-                                using (var p = new Pen(Color.FromArgb(al, ts.Color), Math.Max(1.8f, ss2 * 0.18f)) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
-                                    g.DrawLines(p, new[] { new PointF(bx2 + ss2 * 0.2f, by2 + ss2 * 0.52f), new PointF(bx2 + ss2 * 0.42f, by2 + ss2 * 0.75f), new PointF(bx2 + ss2 * 0.82f, by2 + ss2 * 0.25f) });
-                            float lx2 = bx2 + ss2 + em * 0.2f;
-                            Label(g, btn.Mark, fSmall, smallPx, new RectangleF(lx2, btn.R.Y + (rowH - smallPx * 1.15f) / 2, btn.R.Right - lx2 + em, rowH), skillOn && chk ? txt : dim, sf);
-                            continue;
+                            SkillDef s = SkillRange.Find(b.Skill);
+                            bool on = On.Contains(s.Name);
+                            float cy = r.Y + RowH / 2;
+                            using (var k = new SolidBrush(Theme.Hex(0x24120A))) Deco.Circle(g, L + 9, cy, 9, k);
+                            using (var k = new SolidBrush(on ? s.Color : Theme.Mix(s.Color, Theme.Hex(0x24120A), 0.35f))) Deco.Circle(g, L + 9, cy, 6.5f, k);
+                            if (!on) using (var k = new SolidBrush(Theme.Hex(0x24120A))) Deco.Circle(g, L + 9, cy, 4.2f, k);
+                            float x = L + 25;
+                            Deco.Text(g, ff, s.Name, x, cy + 6.5f, Deco.Fit(ff, s.Name, 18, 11, r.Right - x), on ? Deco.White : Deco.Faded, 0);
                         }
-                        if (btn.Kind != KSkill) continue;
-                        SkillDef s = SkillRange.Find(btn.Skill);
-                        bool on = On.Contains(s.Name);
-                        float bx = btn.R.X + pad * 0.5f, ss = em * 0.95f, by = btn.R.Y + (rowH - ss) / 2;
-                        RectangleF box = new RectangleF(bx, by, ss, ss);
-                        using (var p = new Pen(Color.FromArgb(on ? 240 : 150, s.Color), Math.Max(1.5f, ss * 0.12f))) g.DrawRectangle(p, box.X, box.Y, box.Width, box.Height);
-                        if (on) using (var b = new SolidBrush(s.Color)) g.FillRectangle(b, RectangleF.Inflate(box, -ss * 0.22f, -ss * 0.22f));
-                        float tx = bx + ss + em * 0.45f;
-                        Label(g, s.Name, fItem, em, new RectangleF(tx, btn.R.Y + (rowH - em * 1.15f) / 2, W - pad - tx, rowH), on ? txt : dim, sf);
+                        else if (b.Kind == KLine || b.Kind == KFill)
+                            Deco.Button(g, ff, r.X, r.Y, r.Width, r.Height, b.Mark, 14, (b.Kind == KLine ? Line : Fill).Contains(b.Skill), !On.Contains(b.Skill));
+                        else Deco.Button(g, ff, r.X, r.Y, r.Width, r.Height, b.Mark, 14, false, false);
                     }
-
                     if (!moveLocked)
                     {
-                        using (var p = new Pen(Theme.A(ca, 110), 1f)) g.DrawLine(p, pad, adjRows[0] - em * 0.2f, W - pad, adjRows[0] - em * 0.2f);
                         string[] names = { "위치", "칸 크기", "캐릭 짚기" };
-                        for (int i = 0; i < 3; i++)
-                            Label(g, names[i], fSmall, smallPx, new RectangleF(pad, adjRows[i] + (rowH - smallPx * 1.15f) / 2, W, rowH), lc, sf);
-                        foreach (Btn btn in btns)
-                        {
-                            if (btn.Kind == KSkill || btn.Kind == KLine || btn.Kind == KFill) continue;
-                            using (var b = new SolidBrush(Color.FromArgb(70, 0, 0, 0))) Theme.FillRound(g, btn.R, bs * 0.2f, b);
-                            using (var p = new Pen(Theme.A(ca, 200), 1.2f)) Theme.StrokeRound(g, btn.R, bs * 0.2f, p);
-                            float mw = g.MeasureString(btn.Mark, fSmall, 100, sf).Width;
-                            Label(g, btn.Mark, fSmall, smallPx, new RectangleF(btn.R.X + (btn.R.Width - mw) / 2, btn.R.Y + (bs - smallPx * 1.15f) / 2, btn.R.Width, bs), txt, sf);
-                        }
-                        // 칸 크기 숫자 (- 와 + 사이)
-                        RectangleF minus = RectangleF.Empty, plus = RectangleF.Empty;
-                        foreach (Btn btn in btns) if (btn.Kind == KSize) { if (btn.Dt < 0) minus = btn.R; else plus = btn.R; }
-                        string ts = Pct.ToString("0") + "%";
-                        float tw = g.MeasureString(ts, fSmall, 100, sf).Width;
-                        Label(g, ts, fSmall, smallPx, new RectangleF((minus.Right + plus.X - tw) / 2, adjRows[1] + (rowH - smallPx * 1.15f) / 2, tw + 4, rowH), txt, sf);
-
-                        using (var p = new Pen(Color.FromArgb(150, 255, 255, 255), 1f) { DashStyle = DashStyle.Dash })
-                            Theme.StrokeRound(g, RectangleF.Inflate(panel, -3, -3), rad, p);
+                        for (int i = 0; i < 3; i++) Deco.Text(g, ff, names[i], L, adjY + RowH * i + 20.5f, 15, Deco.Label, 0);
+                        Deco.Text(g, ff, Pct.ToString("0") + "%", (bx + R) / 2, adjY + RowH + 21, 15, Deco.Cream, 1);
                     }
                 }
                 if (Height != H || Width != W) Size = new Size(W, H);
-                if (DebugSavePath != null) { bmp.Save(DebugSavePath, ImageFormat.Png); DebugSavePath = null; }
-                Push(bmp);
-            }
-        }
-
-        static void Label(Graphics g, string s, Font f, float px, RectangleF r, Color c, StringFormat sf)
-        {
-            using (GraphicsPath p = TextPath(s, f, px, new RectangleF(r.X, r.Y, Math.Max(10, r.Width), r.Height), sf))
-            {
-                using (var sp = new Pen(Color.FromArgb(190, 0, 0, 0), Math.Max(2f, px * 0.16f)) { LineJoin = LineJoin.Round }) g.DrawPath(sp, p);
-                using (var b = new SolidBrush(c)) g.FillPath(b, p);
+                Finish(bmp);
             }
         }
     }

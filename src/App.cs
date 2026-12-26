@@ -55,6 +55,8 @@ namespace BuildAlimi
 
     static class Native
     {
+        [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
+        [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hh, uint flags);
         [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
         [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr v);
         [DllImport("user32.dll")] public static extern bool SetWindowDisplayAffinity(IntPtr h, uint a);
@@ -207,7 +209,6 @@ namespace BuildAlimi
         GroundDef curGround;
         BuildDef curBuild;
         readonly PreviewBox preview = new PreviewBox();
-        readonly ToggleSwitch tShow = new ToggleSwitch(), tNext = new ToggleSwitch(), tClock = new ToggleSwitch(), tLock = new ToggleSwitch(), tCapture = new ToggleSwitch();
         readonly FxSlider slider = new FxSlider();
         readonly StepList stepList = new StepList();
         readonly IconButton btnMin = new IconButton(), btnClose = new IconButton { Danger = true };
@@ -237,19 +238,11 @@ namespace BuildAlimi
         static readonly Rectangle HKeys = new Rectangle(CX, 104, 420, 132);
         static readonly Rectangle HOv = new Rectangle(CX, 248, 420, 104);
         static readonly Rectangle HList = new Rectangle(CX + 436, 104, CR - CX - 436, 544);
-        // 출력창
-        static readonly Rectangle OLook = new Rectangle(CX, 104, 432, 150);
-        static readonly Rectangle OShow = new Rectangle(CX, 266, 432, 214);
-        static readonly Rectangle OPic = new Rectangle(CX + 444, 104, CR - CX - 444, 172);
-        static readonly Rectangle OSkill = new Rectangle(CX + 444, 288, CR - CX - 444, 160);
-        static readonly Rectangle OTodo = new Rectangle(CX + 444, 460, CR - CX - 444, 112);
         // 화면 인식
         static readonly Rectangle RMap = new Rectangle(CX, 104, CR - CX, 236);
         static readonly Rectangle RProf = new Rectangle(CX, 352, CR - CX, 296);
         const int RX = CX + 452;
-        // 알림
-        static readonly Rectangle VCard = new Rectangle(CX, 104, 432, 150);
-        readonly ToggleSwitch tPicShow = new ToggleSwitch(), tPicDot = new ToggleSwitch(), tSkill = new ToggleSwitch(), tTodo = new ToggleSwitch();
+        // 출력창 · 알림 화면 → Pages.cs
         readonly FxSlider skillPct = new FxSlider { Minimum = 30, Maximum = 150, LabelWidth = 70 };
         readonly FxButton statsBtn2 = new FxButton();
         Image exMap, exProf; // 화면 인식 예시 그림
@@ -354,6 +347,7 @@ namespace BuildAlimi
             killForm.Kills = kills;
             killForm.LocationChanged += delegate { if (!killPlacing && !killForm.Locked && killForm.Visible) { killMoved = true; DelaySave(); } };
             overlay.VisibleChanged += delegate { UpdatePic(); UpdateClock(); UpdateKills(); };
+            killForm.SizeChanged += delegate { if (!killPlacing) PlaceKills(); };
             overlay.LocationChanged += delegate { PlaceClock(); };
             clock.SizeChanged += delegate { PlaceClock(); };
             expOv.T = tracker;
@@ -384,6 +378,7 @@ namespace BuildAlimi
             {
                 Invalidate(Sc(0, 0, W0, TitleH));
                 if (tracker.Hunting && page == PDash) Invalidate(false);
+                if (page == POut && tClock.Checked) PrevChanged(); // 미리보기 속 시계
                 TodoTick();
             };
             clockTimer.Start();
@@ -594,75 +589,22 @@ namespace BuildAlimi
             Put(statsBtn2, PHunt, HList.Right - 128, HList.Y + 14, 112, 26);
 
             // ── 출력창 ──
-            int ox = OLook.X + 16, oy = OLook.Y + 48;
-            fontBtn.Text = "글꼴 · 크기"; fontBtn.Icon = "Aa";
             fontBtn.Click += delegate
             {
                 using (FontDialog fd = new FontDialog { Font = overlay.MainFont, ShowEffects = false, MinSize = 8, MaxSize = 72 })
                     if (fd.ShowDialog(this) == DialogResult.OK) { overlay.MainFont = fd.Font; overlay.Render(); SyncExp(); SaveSettings(); }
             };
-            Put(fontBtn, POut, ox, oy, 128, 38);
-            colorBtn.Text = "글자 색"; colorBtn.HasSwatch = true;
             colorBtn.Click += delegate
             {
                 using (ColorDialog cd = new ColorDialog { Color = overlay.TextColor, FullOpen = true })
                     if (cd.ShowDialog(this) == DialogResult.OK) { overlay.TextColor = cd.Color; colorBtn.Swatch = cd.Color; colorBtn.Invalidate(); overlay.Render(); SyncExp(); SaveSettings(); }
             };
-            Put(colorBtn, POut, ox + 136, oy, 128, 38);
-            bgBtn.Text = "배경 색"; bgBtn.HasSwatch = true;
             bgBtn.Click += delegate
             {
                 using (ColorDialog cd = new ColorDialog { Color = overlay.BgColor, FullOpen = true })
                     if (cd.ShowDialog(this) == DialogResult.OK) { overlay.BgColor = cd.Color; bgBtn.Swatch = cd.Color; bgBtn.Invalidate(); overlay.Render(); SyncExp(); SaveSettings(); }
             };
-            Put(bgBtn, POut, ox + 272, oy, 128, 38);
-            slider.Text = "배경 불투명도";
-            slider.ValueChanged += delegate { overlay.BgAlpha = slider.Value; overlay.Render(); SyncExp(); DelaySave(); };
-            Put(slider, POut, ox, oy + 52, 400, 28);
-
-            tShow.Text = "출력창 표시";
-            tNext.Text = "다음 굴 표시";
-            tClock.Text = "현재 시각 표시";
-            tLock.Text = "출력창 고정 (클릭 통과)";
-            tCapture.Text = "캡처·녹화에 출력창 보이기";
-            tShow.CheckedChanged += delegate { overlay.Visible = tShow.Checked; SaveSettings(); };
-            tNext.CheckedChanged += delegate { overlay.ShowNext = tNext.Checked; overlay.Render(); SyncExp(); SaveSettings(); };
-            tClock.CheckedChanged += delegate { UpdateClock(); SaveSettings(); };
-            tLock.CheckedChanged += delegate { overlay.Locked = tLock.Checked; SyncExp(); SaveSettings(); };
-            tCapture.CheckedChanged += delegate { overlay.CaptureVisible = tCapture.Checked; SyncExp(); SaveSettings(); Invalidate(false); };
-            ToggleSwitch[] shows = { tShow, tNext, tClock, tLock, tCapture };
-            for (int i = 0; i < shows.Length; i++) Put(shows[i], POut, OShow.X + 16, OShow.Y + 48 + i * 32, 400, 24);
-
-            int px = OPic.X + 16, pw = OPic.Width - 32;
-            picBtn.Text = "굴 그림 위치 · 크기  ▾"; picBtn.Icon = "▣";
-            picBtn.Click += delegate { ShowPicMenu(); };
-            Put(picBtn, POut, px, OPic.Y + 48, pw, 38);
-            picMenu.Renderer = new ToolStripProfessionalRenderer(new DarkMenuColors());
-            picMenu.ShowImageMargin = false;
-            picMenu.ShowCheckMargin = true;
-            picMenu.Font = Theme.F(9.5f, FontStyle.Bold);
-            tPicShow.Text = "굴 그림 보이기";
-            tPicShow.CheckedChanged += delegate { picShow = tPicShow.Checked; UpdatePic(); SaveSettings(); };
-            Put(tPicShow, POut, px, OPic.Y + 96, 300, 24);
-            tPicDot.Text = "굴 그림에 내 위치 점";
-            tPicDot.CheckedChanged += delegate { picDot = tPicDot.Checked; if (!picDot) { pic.Dot = null; pic.Redraw(); } SaveSettings(); };
-            Put(tPicDot, POut, px, OPic.Y + 128, 300, 24);
-
-            tSkill.Text = "스킬 범위 칸 보이기";
-            tSkill.CheckedChanged += delegate { skillShow = tSkill.Checked; UpdateSkill(); SaveSettings(); };
-            Put(tSkill, POut, px, OSkill.Y + 48, 300, 24);
-            skillPct.Text = "칸 크기";
-            skillPct.ValueChanged += delegate
-            {
-                if (Math.Abs(skillGrid.Pct - skillPct.Value) < 0.5) return;
-                skillGrid.Pct = skillPct.Value; skillPanel.Pct = skillGrid.Pct;
-                skillGrid.Place(); skillPanel.Render(); DelaySave();
-            };
-            Put(skillPct, POut, px, OSkill.Y + 84, pw, 28);
-
-            tTodo.Text = "숙제 체크리스트 보이기";
-            tTodo.CheckedChanged += delegate { todoShow = tTodo.Checked; UpdateTodo(); SaveSettings(); };
-            Put(tTodo, POut, px, OTodo.Y + 48, 300, 24);
+            BuildOutPage();
 
             // ── 화면 인식 ──
             int rw = CR - RX - 16;
@@ -679,12 +621,11 @@ namespace BuildAlimi
             Put(expPreview, PRecog, RX, RProf.Y + 98, rw, 120);
 
             // ── 알림 ──
-            tVoice.Text = "음성 알림 (굴이 바뀌면 빌드를 읽어 줘요)";
             tVoice.CheckedChanged += delegate { if (!tVoice.Checked) Voice.Stop(); SaveSettings(); };
-            Put(tVoice, PVoice, VCard.X + 16, VCard.Y + 48, 400, 24);
-            volSlider.Text = "볼륨"; volSlider.LabelWidth = 50;
+            Put(tVoice, PVoice, VCard.Right - 59, VCard.Y + 12, 40, 24);
+            volSlider.Text = "소리 크기"; volSlider.LabelWidth = 74;
             volSlider.ValueChanged += delegate { Voice.Volume = volSlider.Value; DelaySave(); };
-            Put(volSlider, PVoice, VCard.X + 16, VCard.Y + 86, 300, 28);
+            Put(volSlider, PVoice, VCard.X + 20, VCard.Y + 62, 336, 30);
             voiceTestBtn.Text = "듣기"; voiceTestBtn.Icon = "▶";
             voiceTestBtn.Click += delegate
             {
@@ -692,7 +633,7 @@ namespace BuildAlimi
                 if (curBuild != null) t = curBuild.Get(shownStage) ?? curBuild.Get(curBuild.Min);
                 Voice.Speak(t ?? "력 분혼경천");
             };
-            Put(voiceTestBtn, PVoice, VCard.Right - 106, VCard.Y + 86, 90, 28);
+            Put(voiceTestBtn, PVoice, VCard.Right - 100, VCard.Y + 60, 82, 32);
             BuildExtras();
         }
 
@@ -744,6 +685,7 @@ namespace BuildAlimi
             if (expOv.Locked != overlay.Locked) expOv.Locked = overlay.Locked; // Locked 설정 시 다시 그림
             else expOv.Render();
             UpdatePic();
+            PrevChanged();
         }
 
         // ── 굴 그림 ──
@@ -1144,19 +1086,20 @@ namespace BuildAlimi
         void UpdateKills()
         {
             if (!IsHandleCreated) return;
-            bool on = curBuild != null && curGround != null && KillTracker.IsRift(curGround.Name);
+            bool on = tKill.Checked && curBuild != null && curGround != null && KillTracker.IsRift(curGround.Name);
             if (on != killOn) { kills.Reset(); killOn = on; }
             bool want = on && overlay.Visible;
             if (want && !killForm.Visible) { killForm.Show(); PlaceKills(); }
-            else if (!want && killForm.Visible) killForm.Hide();
+            else if (!want && killForm.Visible) { killForm.Hide(); PlacePet(); }
         }
 
         void PlaceKills()
         {
             if (killMoved || !killForm.Visible) return;
             killPlacing = true;
-            try { killForm.PlaceAbove(clock.Visible ? StagePics.RealBounds(clock) : YtMiniAnchor(StagePics.RealBounds(overlay))); }
+            try { killForm.PlaceRow(YtMiniAnchor(StagePics.RealBounds(overlay)), clock.Visible ? StagePics.RealBounds(clock) : Rectangle.Empty); }
             finally { killPlacing = false; }
+            PlacePet(); // 처치 수가 시계 줄에 있으면 펫은 그 위에
         }
 
         // 상태창의 "몬스터 처치: N마리" 읽기. 게임 화면 오른쪽 아래에서 줄을 알아서 찾음
@@ -1235,6 +1178,9 @@ namespace BuildAlimi
                 m.DropDown.Font = picMenu.Font;
                 picMenu.Items.Add(m);
             }
+            var dot = new ToolStripMenuItem("내 위치 점") { Checked = picDot, ForeColor = picDot ? Theme.Gold : Theme.Text, Padding = pd };
+            dot.Click += delegate { picDot = !picDot; if (!picDot) { pic.Dot = null; pic.Redraw(); } SaveSettings(); };
+            picMenu.Items.Add(dot);
             picMenu.Items.Add(new ToolStripSeparator());
 
             string g = curGround != null ? curGround.Name : "";
@@ -1701,20 +1647,6 @@ namespace BuildAlimi
             PaintRecent(g, new Rectangle(HList.X + 16, HList.Y + 52, HList.Width - 32, 0), 12, 40);
         }
 
-        // ── 출력창 ──
-        void PaintOutPage(Graphics g)
-        {
-            PaintHeader(g, "출력창", "게임 화면 위에 띄우는 것들 (빌드 글자 · 굴 그림 · 스킬 범위 · 숙제)");
-            PaintCard(g, OLook, "모양", null);
-            PaintPetCard(g);
-            PaintCard(g, OShow, "표시", null);
-            PaintCard(g, OPic, "굴 그림", null);
-            PaintCard(g, OSkill, "스킬 범위", null);
-            Theme.DrawText(g, "스킬 고르기 · 위치 맞추기는 게임 화면의 스킬 창에서", Theme.F(8.5f, FontStyle.Regular), Theme.Dim, Sc(OSkill.X + 16, OSkill.Y + 120, OSkill.Width - 32, 22), StringAlignment.Near, StringAlignment.Center);
-            PaintCard(g, OTodo, "숙제 체크", null);
-            Theme.DrawText(g, "추가 · 수정 · 순서는 체크리스트 창에서 바로", Theme.F(8.5f, FontStyle.Regular), Theme.Dim, Sc(OTodo.X + 16, OTodo.Y + 80, OTodo.Width - 32, 22), StringAlignment.Near, StringAlignment.Center);
-        }
-
         // ── 화면 인식 ──
         void PaintRecog(Graphics g)
         {
@@ -1791,14 +1723,6 @@ namespace BuildAlimi
         {
             RectangleF r = new RectangleF(x, y - Theme.S(11), Theme.S(44), Theme.S(22));
             PaintGradPill(g, r, t);
-        }
-
-        // ── 알림 ──
-        void PaintVoicePage(Graphics g)
-        {
-            PaintHeader(g, "알림", "굴이 바뀔 때 · 스킬이 끝날 때 알려 주는 방법");
-            PaintCard(g, VCard, "음성 알림", null);
-            PaintMagiCard(g);
         }
 
         protected override void OnMouseDown(MouseEventArgs e)
@@ -1919,6 +1843,7 @@ namespace BuildAlimi
                 IsValid, shownStage, tracker.Current);
             expOv.Flash();
             expOv.Render();
+            pet.SetHunting(true);
             Invalidate(false);
         }
 
@@ -1932,6 +1857,7 @@ namespace BuildAlimi
             if (statsForm != null && !statsForm.IsDisposed) statsForm.Reload(true);
             expOv.Flash();
             expOv.Render();
+            pet.SetHunting(false);
             Invalidate(false);
         }
 
@@ -2110,7 +2036,7 @@ namespace BuildAlimi
             overlay.Bounds = new Rectangle(cfg.GetInt("OverlayX", 300), cfg.GetInt("OverlayY", 120), Math.Max(Theme.S(180), cfg.GetInt("OverlayW", Theme.S(340))), 60);
             EnsureOnScreen(overlay);
             EnsureOnScreen(this);
-            slider.Value = Math.Max(0, Math.Min(100, cfg.GetInt("BgAlpha", 78)));
+            slider.Value = Math.Max(0, Math.Min(100, cfg.GetInt("BoxAlpha", 0)));
             overlay.BgAlpha = slider.Value;
             tNext.Checked = cfg.Get("ShowNext", "1") == "1";
             overlay.ShowNext = tNext.Checked;
@@ -2131,13 +2057,14 @@ namespace BuildAlimi
             EnsureOnScreen(expOv);
             if (cfg.Get("KillX", "") != "") { killMoved = true; killForm.Location = new Point(cfg.GetInt("KillX", 0), cfg.GetInt("KillY", 0)); EnsureOnScreen(killForm); }
             tExpShow.Checked = cfg.Get("ShowExp", "1") == "1";
+            tKill.Checked = cfg.Get("ShowKill", "1") == "1";
             keyStart = HuntKeys.Parse(cfg.Get("HuntKeyStart", ""), HuntKeys.DefaultStart);
             keyEnd = HuntKeys.Parse(cfg.Get("HuntKeyEnd", ""), HuntKeys.DefaultEnd);
             if (keyEnd == keyStart) { keyStart = HuntKeys.DefaultStart; keyEnd = HuntKeys.DefaultEnd; }
             UpdateKeyTexts();
             picShow = cfg.Get("PicShow", "1") == "1";
             picDot = cfg.Get("PicDot", "1") == "1";
-            tPicShow.Checked = picShow; tPicDot.Checked = picDot;
+            tPicShow.Checked = picShow;
             string pg = cfg.Get("Page", PDash);
             if (Array.IndexOf(Pages, pg) >= 0) ShowPage(pg);
             pic.Side = Math.Max(0, Math.Min(2, cfg.GetInt("PicSide", 0)));
@@ -2200,7 +2127,7 @@ namespace BuildAlimi
             cfg.Set("BackColor", overlay.BgColor.ToArgb());
             cfg.Set("OverlayX", overlay.Left); cfg.Set("OverlayY", overlay.Top);
             cfg.Set("OverlayW", overlay.Width);
-            cfg.Set("BgAlpha", slider.Value);
+            cfg.Set("BoxAlpha", slider.Value);
             cfg.Set("ShowNext", tNext.Checked ? "1" : "0");
             cfg.Set("ShowClock", tClock.Checked ? "1" : "0");
             cfg.Set("Locked", tLock.Checked ? "1" : "0");
@@ -2214,6 +2141,7 @@ namespace BuildAlimi
             if (killMoved) { cfg.Set("KillX", killForm.Left); cfg.Set("KillY", killForm.Top); }
             cfg.Set("ExpX", expOv.Left); cfg.Set("ExpY", expOv.Top); cfg.Set("ExpW", expOv.Width);
             cfg.Set("ShowExp", tExpShow.Checked ? "1" : "0");
+            cfg.Set("ShowKill", tKill.Checked ? "1" : "0");
             cfg.Set("HuntKeyStart", (int)keyStart); cfg.Set("HuntKeyEnd", (int)keyEnd);
             cfg.Set("PicShow", picShow ? "1" : "0");
             cfg.Set("Page", page);
