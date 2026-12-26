@@ -18,6 +18,10 @@ img{display:block;width:100%;height:auto}
 footer{padding:28px 20px 40px;text-align:center}
 .get{display:inline-block;background:#2f2f73;color:#fff;font-size:20px;font-weight:700;text-decoration:none;padding:15px 32px;border-radius:32px}
 .top{display:inline-block;margin-top:14px;padding:10px;color:#2f2f73}
+.go{position:fixed;right:14px;bottom:calc(16px + env(safe-area-inset-bottom));background:#2f2f73;color:#fff;font-size:17px;font-weight:700;line-height:1.3;text-align:center;text-decoration:none;padding:12px 20px;border-radius:28px;border:3px solid #fff;box-shadow:0 4px 14px #2f2f7355;transition:opacity .2s}
+.go img{display:none}
+.go.off{opacity:0;visibility:hidden}
+@media (min-width:1100px){.go{right:auto;left:calc(50% + 394px);bottom:auto;top:50%;transform:translateY(-50%);width:140px;box-sizing:border-box;padding:14px 10px 16px;border-radius:24px}.go img{display:block;width:72px;margin:0 auto 8px}}
 a:focus-visible{outline:3px solid #ff7a2f;outline-offset:3px}
 @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
 </style>
@@ -45,5 +49,10 @@ a:focus-visible{outline:3px solid #ff7a2f;outline-offset:3px}
 <a class="top" href="#p1">맨 위로</a>
 </footer>
 </main>
+<a class="go" href="https://github.com/Noobs-Y/yetba-build-alimi/releases/latest"><img src="pet.png" alt="">알리미 받기</a>
+<script>
+// 맨 아래 큰 버튼이 보이면 따라다니는 버튼은 숨김
+new IntersectionObserver(function(e){document.querySelector('.go').classList.toggle('off',e[0].isIntersecting)}).observe(document.querySelector('.get'));
+</script>
 </body>
 </html>
