@@ -259,18 +259,103 @@ namespace BuildAlimi
                     any = true;
                     if (Diff(s, sig) <= SameMax) return true;
                 }
+                foreach (NameSig s in extra) if (s.Ground == ground && Diff(s, sig) <= SameMax) return true;
                 return any ? (bool?)false : null;
             }
         }
 
         // 이름 맵(레이드)이 글자 수로는 맞을 때, 글자 모양도 그 이름인지. 모양을 모르는 이름이면 true (글자 수만으로)
         //   글자 수만 보면 용노인의방(5)·소호의방(4)이 해골왕의방(5)으로 잡혔음
-        //   기본 그림 "레이드" = 해골왕의방. 천상계제이계11·용왕용마의침소는 아직 그림이 없음
+        //   나머지 두 곳도 같은 점 글꼴로 이름을 그려 비교 (레이드 빌드로 주막연실언니네(7)에 가면 용왕용마의침소(7)로 잡혔음)
         public static bool NamedFits(string name, NameSig sig)
         {
-            return name != "해골왕의방" || IsGround("레이드", sig) != false;
+            if (sig == null) return true;
+            if (name == "해골왕의방") return IsGround("레이드", sig) != false;
+            if (name != "용왕용마의침소" && name != "천상계제이계11") return true;   // 사용자가 적은 이름은 줄여 적었을 수 있어 글자 수만
+            List<NameSig> l = Drawn(name);
+            if (l.Count == 0) return true;
+            foreach (NameSig s in l) if (Diff(s, sig) <= SameMax) return true;
+            return false;
         }
 
+        // ── 화면 크기별 이름 모양 (같은 점 글꼴로 그려서 만듦, 파일에 저장 안 함) ──
+        //   기본 모양은 2560 화면에서 뽑아서, 글자가 작거나 반 점 어긋난 화면에서는 차이가 0.35~0.41 로 기준을 살짝 넘겼음 (2026-12-29)
+        //   기본·배운 모양으로 못 알아봤을 때만 씀. 끝 글자만 보는 사냥터(유적·화산굴·갯바위)와 제단만 있으면 됨
+        static List<NameSig> extra = new List<NameSig>();
+        public static void Warm()   // 뒤에서 한 번 (0.5초쯤)
+        {
+            var l = new List<NameSig>();
+            try
+            {
+                using (Bitmap b = FontDigits.Zoom(PixelName.Draw("해골왕의방", 220, 17, 6, 2), 2.45, 0.25, 0.75, 220))
+                    if (IsGround("레이드", Extract(b)) != true) return;   // 글꼴이 없는 PC
+                string[][] names = { new[] { "제단", "제4폭염도제단", "5" }, new[] { "유적", "폭염도유적", "2" }, new[] { "화산굴", "폭염도화산굴", "3" }, new[] { "갯바위", "가릉도갯바위", "3" } };
+                foreach (string[] n in names)
+                {
+                    bool[,] d = PixelName.Draw(n[1] + "3", 220, 17, 6, 2);
+                    foreach (double k in new[] { 1.6, 1.7, 1.81, 1.94, 2.15, 2.45 })
+                        for (int o = 0; o < 8; o++)
+                            using (Bitmap b = FontDigits.Zoom(d, k, o % 4 * 0.25, (o * 3 % 8 / 2) * 0.25, 120))
+                            {
+                                NameSig s = Extract(b);
+                                if (s != null) s = Tail(s, int.Parse(n[2]) / (n[1][1] == (char)52 ? 6.5f : n[1].Length));   // 숫자는 반 글자
+                                if (s == null) continue;
+                                s.Ground = n[0]; bool same = false;
+                                foreach (NameSig e in l) if (e.Ground == s.Ground && e.W == s.W && Near(e, s)) { same = true; break; }
+                                if (!same) l.Add(s);
+                            }
+                }
+            }
+            catch { }
+            lock (lk) extra = l;
+        }
+
+        static bool Near(NameSig a, NameSig b)
+        {
+            float d = 0; for (int i = 0; i < a.V.Length; i++) d += Math.Abs(a.V[i] - b.V[i]);
+            return d <= 0.12f * (a.Ink + b.Ink);
+        }
+
+        // 이름 끝 글자만 (part = 전체 중 비율). 글자 사이 빈 칸에서 자름. 빈 칸이 없으면 null
+        static NameSig Tail(NameSig q, float part)
+        {
+            int at = (int)Math.Round(q.W * (1 - part)), cut = -1; float least = 1f;
+            for (int x = Math.Max(0, at - 3); x <= Math.Min(q.W - 2, at + 3); x++)
+            {
+                float ink = 0; for (int y = 0; y < q.H; y++) ink += q.V[y * q.W + x];
+                if (ink < least) { least = ink; cut = x; }
+            }
+            if (cut < 0) return null;
+            int w = q.W - cut - 1;
+            var s = new NameSig { Suffix = true, W = w, H = q.H, V = new float[w * q.H] };
+            for (int y = 0; y < q.H; y++) for (int x = 0; x < w; x++) { float f = q.V[y * q.W + cut + 1 + x]; s.V[y * w + x] = f; s.Ink += f; }
+            return s;
+        }
+
+        static readonly Dictionary<string, List<NameSig>> drawn = new Dictionary<string, List<NameSig>>();
+        static List<NameSig> Drawn(string name)
+        {
+            lock (lk)
+            {
+                List<NameSig> l;
+                if (drawn.TryGetValue(name, out l)) return l;
+                drawn[name] = l = new List<NameSig>();
+                try
+                {
+                    // 글꼴이 없는 PC면 기본 그림(해골왕의방)과도 안 맞음 → 비교 안 함
+                    foreach (string n in new[] { "해골왕의방", name })
+                        foreach (double k in new[] { 1.81, 2.45 })
+                            using (Bitmap b = FontDigits.Zoom(PixelName.Draw(n, 220, 17, 6, 2), k, 0.25, 0.75, 220))
+                            {
+                                NameSig s = Extract(b);
+                                if (n != name) { if (IsGround("레이드", s) != true) return l; }
+                                else if (s != null) l.Add(s);
+                            }
+                }
+                catch { l.Clear(); }
+                return l;
+            }
+        }
         // 기억한 이름 중 가장 닮은 사냥터 (없으면 null)
         public static string Identify(NameSig sig, out float diff)
         {
@@ -285,6 +370,12 @@ namespace BuildAlimi
                     float d = Diff(s, sig);
                     if (d < diff) { diff = d; best = s.Ground; }
                 }
+                if (diff > SameMax)
+                    foreach (NameSig s in extra)
+                    {
+                        float d = Diff(s, sig);
+                        if (d < diff) { diff = d; best = s.Ground; }
+                    }
             }
             return diff <= SameMax ? best : null;
         }

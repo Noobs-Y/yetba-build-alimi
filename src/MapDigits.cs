@@ -79,8 +79,8 @@ namespace BuildAlimi
             {
                 case '0': return holes == "T";
                 case '4': return holes == "" || holes == "U" || holes == "T" || holes == "L";
-                case '6': return holes == "L";
-                case '8': return holes == "UL";
+                case '6': return holes == "L" || holes == "T";      // 아주 작은 글자는 구멍이 길어 보임 → 0 과는 모양 차이로 가림
+                case '8': return holes == "UL" || holes == "UT";
                 case '9': return holes == "U";
                 default: return holes == "";
             }
@@ -282,6 +282,25 @@ namespace BuildAlimi
                     HRatio = float.Parse(p[2], System.Globalization.CultureInfo.InvariantCulture)
                 });
             }
+            // 작은 화면용: 같은 글꼴로 만든 숫자. 뽑아 둔 그림과 닮고(글꼴이 없는 PC 대비) 구멍도 맞는 것만, 거의 같은 것은 한 번만
+            try
+            {
+                int real = list.Count;
+                foreach (KeyValuePair<char, Glyph> g in FontDigits.Make())
+                {
+                    float near = float.MaxValue, same = float.MaxValue;
+                    for (int i = 0; i < list.Count; i++)
+                    {
+                        if (list[i].C != g.Key) continue;
+                        float d = Dist(g.Value, list[i].F, list[i].Aspect, list[i].HRatio);
+                        if (i < real) near = Math.Min(near, d);
+                        same = Math.Min(same, d);
+                    }
+                    if (near > 26f || same < 6f || !HoleOk(g.Key, g.Value.Holes)) continue;
+                    list.Add(new Tpl { C = g.Key, F = g.Value.F, Aspect = g.Value.Aspect, HRatio = g.Value.HRatio });
+                }
+            }
+            catch { }
             templates = list;
         }
 
@@ -308,7 +327,7 @@ namespace BuildAlimi
             return d;
         }
 
-        public const float MaxDist = 18f, MinMargin = 4f;
+        public const float MaxDist = 18f, MinMargin = 4f, MaxOne = 13f;
 
         // '-' : 가로로 길고 납작한 막대가 줄 가운데쯤
         static bool IsDash(Glyph g)
@@ -336,6 +355,8 @@ namespace BuildAlimi
                 if (kv.Value < best) { second = best; best = kv.Value; bc = kv.Key; }
                 else if (kv.Value < second) second = kv.Value;
             }
+            // 1 은 더 엄격하게: "사냥터"의 ㅓ 세로줄이 차이 14~18 로 1 이 됐음 (진짜 1 은 13 이하)
+            if (bc == '1' && best > MaxOne) best += MaxDist;
             dist = best; margin = second - best;
             return best <= MaxDist && margin >= MinMargin ? bc : '?';
         }

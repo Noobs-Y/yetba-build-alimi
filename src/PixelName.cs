@@ -63,6 +63,25 @@ namespace BuildAlimi
             }
         }
 
+        // 게임 맵 이름과 같은 점 글꼴로 글을 그려 점마다 켜짐/꺼짐
+        public static bool[,] Draw(string s, int w, int h, int x0, int y0)
+        {
+            var d = new bool[w, h];
+            using (var bmp = new Bitmap(w, h, PixelFormat.Format32bppRgb))
+            {
+                using (Graphics g = Graphics.FromImage(bmp))
+                {
+                    g.Clear(Color.Black);
+                    IntPtr dc = g.GetHdc(), f = CreateFontW(-12, 0, 0, 0, 400, 0, 0, 0, 129, 0, 0, 3, 0, "굴림"), old = SelectObject(dc, f);
+                    SetTextColor(dc, 0xFFFFFF); SetBkMode(dc, 1);
+                    TextOutW(dc, x0, y0, s, s.Length);
+                    SelectObject(dc, old); DeleteObject(f); g.ReleaseHdc(dc);
+                }
+                for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) d[x, y] = bmp.GetPixel(x, y).G > 127;
+            }
+            return d;
+        }
+
         static int Bits(uint v) { v -= (v >> 1) & 0x55555555; v = (v & 0x33333333) + ((v >> 2) & 0x33333333); return (int)(((v + (v >> 4) & 0xF0F0F0F) * 0x1010101) >> 24); }
 
         // x0 부터 16점 너비를 줄마다 비트로
@@ -138,10 +157,13 @@ namespace BuildAlimi
             cand.Sort(delegate(double[] a, double[] b) { return a[0].CompareTo(b[0]); });
             // 2) 남은 후보로 이름 전체를 읽음 (글자 폭을 이어 붙여 안 맞는 점이 가장 적은 길)
             string text = null;
-            for (int c = 0; c < Math.Min(8, cand.Count) && err > 0.006f; c++)
-            for (int fine = 0; fine < 9 && err > 0.006f; fine++)   // 긴 이름은 점 크기가 1%만 달라도 끝에서 어긋남
+            // 작은 화면은 글자 자리가 반 점쯤 어긋나 잘못 읽힘 → 그래도 못 읽었을 때만 자리를 옮겨 가며 다시 (move 1~8)
+            for (int move = 0; move < 9 && (move == 0 || err > 0.05f); move++)
+            for (int c = 0; c < Math.Min(move == 0 ? 8 : 3, cand.Count) && err > 0.006f; c++)
+            for (int fine = 0; fine < (move == 0 ? 9 : 5) && err > 0.006f; fine++)   // 긴 이름은 점 크기가 1%만 달라도 끝에서 어긋남
             {
                 double k = cand[c][1] * (1 + (fine + 1) / 2 * (fine % 2 == 0 ? 0.004 : -0.004)), ox = cand[c][2], oy = cand[c][3];
+                if (move > 0) { int q = move <= 4 ? move - 1 : move; ox += (q % 3 - 1) * 0.35 * k; oy += (q / 3 - 1) * 0.35 * k; }
                 int w = (int)Math.Round((r.Right - ox) / k);        // 마지막 글자의 잉크 끝까지
                 if (w < 6 || w > 400) continue;
                 int full = w + 14;

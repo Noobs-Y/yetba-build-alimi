@@ -34,7 +34,8 @@ namespace BuildAlimi
         void SetWild(string p) { if (p == wildPath) return; wildPath = p; UpdatePic(); }
 
         // 이름 글자까지 보면 아는 사냥터가 아닌 맵: "유적"은 끝 글자만 비교해서 "12지신의유적" 같은 이름도 잡힘 (진짜는 제1폭염도유적처럼 "제"로 시작)
-        public static bool KnownByText(string ground, string name) { return ground != "유적" || name == null || name.StartsWith("제"); }
+        //   레이드는 번호 없는 방이라 굴 그림을 이름으로 찾아야 함 (레이드 빌드를 안 골라도 뜨게)
+        public static bool KnownByText(string ground, string name) { return ground == "레이드" ? false : ground != "유적" || name == null || name.StartsWith("제"); }
 
         void NoteWild(Bitmap bmp, OcrResultInfo res, int code, bool ok)
         {

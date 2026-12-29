@@ -695,7 +695,8 @@ namespace BuildAlimi
             if (!IsHandleCreated) return;
             string g = PicGround;
             bool want = picShow && overlay.Visible && g != null
-                && (otherGround != null || overlay.Mode == OverlayForm.ModeShow || (curBuild == null && shownStage >= 0));   // 빌드 없거나 다른 사냥터여도 알아본 사냥터 굴 그림
+                && (otherGround != null || overlay.Mode == OverlayForm.ModeShow || (curBuild == null && shownStage >= 0)   // 빌드 없거나 다른 사냥터여도 알아본 사냥터 굴 그림
+                    || (shownStage >= 0 && nameSeen == g));   // 이 사냥터가 맞는데 빌드에 안 적힌 굴 (흉노족 빌드의 1굴)
             picPath = want ? StagePics.Find(g, PicStage, PicPlainToo) : null;
             if (wildPath != null && picShow && overlay.Visible) picPath = wildPath;   // 목록에 없는 맵: 받아 둔 지도
             Bitmap b = StagePics.Load(picPath);
@@ -2479,6 +2480,7 @@ namespace BuildAlimi
 
         void WorkerLoop()
         {
+            MapNames.Warm();
             while (running)
             {
                 Rectangle r;

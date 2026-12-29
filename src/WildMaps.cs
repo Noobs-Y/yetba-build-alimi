@@ -62,10 +62,23 @@ namespace BuildAlimi
                         Match m = Regex.Match(Path.GetFileName(f), @"^(.+)_(\d+)_(\d{1,3})x(\d{1,3})\.(jpg|png)$", RegexOptions.IgnoreCase);
                         if (m.Success) pack.Add(new Item { Name = m.Groups[1].Value, File = Path.GetFileName(f), Page = "/maps/" + m.Groups[2].Value, Tiles = new Size(int.Parse(m.Groups[3].Value), int.Parse(m.Groups[4].Value)) });
                     }
+                    // 굴그림의 번호 없는 방 (레이드\해골왕의방_50x50.jpg, 난파선\선장의방): 이름으로 찾음. File = 전체 경로
+                    string pics = Path.Combine(Dir, "굴그림");
+                    if (Directory.Exists(pics)) foreach (string sub in Directory.GetDirectories(pics))
+                    {
+                        string gr = Path.GetFileName(sub);
+                        if (gr != "지도") foreach (string f in Directory.GetFiles(sub))
+                        {
+                            Match m = Regex.Match(Path.GetFileName(f), @"^([^_]+)_(\d{1,3})x(\d{1,3})\.(jpg|png)$", RegexOptions.IgnoreCase);
+                            if (!m.Success || Regex.IsMatch(m.Groups[1].Value, @"\d굴$")) continue;
+                            pack.Add(new Item { Name = (gr == "레이드" ? "" : gr) + m.Groups[1].Value, File = f, Page = "", Tiles = new Size(int.Parse(m.Groups[2].Value), int.Parse(m.Groups[3].Value)) });
+                        }
+                    }
                 }
                 catch { }
             }
-            if (items != null) return;            items = new List<Item>();
+            if (items != null) return;
+            items = new List<Item>();
             try
             {
                 if (!On || !File.Exists(ListPath)) return;
@@ -103,10 +116,32 @@ namespace BuildAlimi
                     string f = Path.Combine(Root, it.File);
                     if (File.Exists(f)) return f;
                 }
+                Item near = null; int nears = 0;
                 foreach (Item it in pack)
-                    if (Clean(it.Name) == name && File.Exists(Path.Combine(PackRoot, it.File))) return Path.Combine(PackRoot, it.File);
+                {
+                    string n = Clean(it.Name);
+                    if (n == name && File.Exists(Path.Combine(PackRoot, it.File))) return Path.Combine(PackRoot, it.File);
+                    if (OneDot(n, name)) { near = it; nears++; }
+                }
+                if (nears == 1 && File.Exists(Path.Combine(PackRoot, near.File))) return Path.Combine(PackRoot, near.File);
             }
             return null;
+        }
+
+        // 한 글자만, 그것도 ㅗ·ㅜ·ㅡ 만 다른 이름인지 (작은 화면에서 "가릉도"가 "가릉드"로 읽힘: 점 하나 차이)
+        public static bool OneDot(string a, string b)
+        {
+            if (a.Length != b.Length) return false;
+            int diff = 0;
+            for (int i = 0; i < a.Length; i++)
+            {
+                if (a[i] == b[i]) continue;
+                int x = a[i] - 0xAC00, y = b[i] - 0xAC00;
+                if (++diff > 1 || x < 0 || y < 0 || x > 11171 || y > 11171) return false;
+                int vx = x / 28 % 21, vy = y / 28 % 21;   // 가운뎃소리: ㅗ 8, ㅜ 13, ㅡ 18
+                if (x / 588 != y / 588 || x % 28 != y % 28 || (vx != 8 && vx != 13 && vx != 18) || (vy != 8 && vy != 13 && vy != 18)) return false;
+            }
+            return diff == 1;
         }
 
         public static Item Of(string path)
