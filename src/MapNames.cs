@@ -17,6 +17,7 @@ namespace BuildAlimi
         public int W, H;
         public float[] V;
         public float Ink;   // 흰 정도 합
+        public Rectangle Src; // 읽은 화면에서 이름 글자 자리 (저장 안 함)
         // 끝 모양: 이름 끝 글자만 (예: "유적" — 제1~제16, 폭염도·가릉도 유적 모두 같은 맵). 파일에선 사냥터 앞에 "끝:"
         public bool Suffix;
 
@@ -94,7 +95,8 @@ namespace BuildAlimi
             Rectangle r = gs[start].R;
             for (int k = start + 1; k <= end; k++) r = Rectangle.Union(r, gs[k].R);
             if (r.Width < rowH * 0.8f) return null;   // 한 글자도 안 되면 이름으로 안 봄
-            return FromMask(v, r);
+            NameSig sig = FromMask(v, r); sig.Src = r;
+            return sig;
         }
 
         static NameSig FromMask(float[,] v, Rectangle r)
@@ -259,6 +261,14 @@ namespace BuildAlimi
                 }
                 return any ? (bool?)false : null;
             }
+        }
+
+        // 이름 맵(레이드)이 글자 수로는 맞을 때, 글자 모양도 그 이름인지. 모양을 모르는 이름이면 true (글자 수만으로)
+        //   글자 수만 보면 용노인의방(5)·소호의방(4)이 해골왕의방(5)으로 잡혔음
+        //   기본 그림 "레이드" = 해골왕의방. 천상계제이계11·용왕용마의침소는 아직 그림이 없음
+        public static bool NamedFits(string name, NameSig sig)
+        {
+            return name != "해골왕의방" || IsGround("레이드", sig) != false;
         }
 
         // 기억한 이름 중 가장 닮은 사냥터 (없으면 null)

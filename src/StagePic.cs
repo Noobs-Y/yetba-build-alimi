@@ -49,9 +49,20 @@ namespace BuildAlimi
                 string lb = StageCode.Label(stage);
                 names.Add(lb); names.Add(lb + "굴");
                 if (stage >= 1000 && !StageCode.IsNamed(stage) && plainToo) { string x = StageCode.X(stage).ToString(); names.Add(x); names.Add(x + "굴"); }
+                // 이름마다: 이 PC에서 받은 그림(지도저장\굴) → 사용자가 넣은 그림(10굴.png) → 같이 온 그림(10굴_50x50.jpg)
+                //   우리가 예전에 나눠 준 10굴.jpg 는 켤 때 OldPics 가 지움
                 string[] dirs = { GroundDir(ground), Root };
+                string caves = string.IsNullOrEmpty(ground) ? null : Path.Combine(WildMaps.CaveRoot, Clean(ground));
                 foreach (string d in dirs)
                 {
+                    if (d == dirs[0])
+                        for (int i = 0; i + 1 < names.Count; i += 2)   // 같은 굴의 두 이름 ("10", "10굴")
+                        {
+                            string[] two = { names[i], names[i + 1] };
+                            if (caves != null) foreach (string nm in two) { string s = WildMaps.SizedFile(caves, nm); if (s != null) return s; }
+                            foreach (string nm in two) foreach (string ext in Exts) if (File.Exists(Path.Combine(d, nm + ext))) return Path.Combine(d, nm + ext);
+                            foreach (string nm in two) { string s = WildMaps.SizedFile(d, nm); if (s != null) return s; }
+                        }
                     if (!Directory.Exists(d)) continue;
                     foreach (string name in names)
                         foreach (string ext in Exts)
@@ -156,6 +167,15 @@ namespace BuildAlimi
             string k = SeenKey(path);
             PicGrid g;
             if (cache.TryGetValue(k + "|" + pic.Width + "x" + pic.Height, out g)) return g;
+            WildMaps.Item wild = WildMaps.Of(path); Size got = wild != null ? wild.Tiles : WildMaps.SizeInName(path);
+            if (!got.IsEmpty)   // 받아 온 지도: 그림 전체 = 맵 전체, 칸 수도 같이 받음
+            {
+                g = new PicGrid { isFixed = true, key = k, Map = new Rectangle(0, 0, pic.Width, pic.Height) };
+                g.Cur = new Cand { Nx = got.Width, Ny = got.Height, Tx = pic.Width / (float)got.Width, Ty = pic.Height / (float)got.Height, Score = 1 };
+                g.Cands.Add(g.Cur);
+                cache[k + "|" + pic.Width + "x" + pic.Height] = g;
+                return g;
+            }
             g = null;
             try { g = Rift(k, pic); } catch { }
             if (g != null) { g.key = k; cache[k + "|" + pic.Width + "x" + pic.Height] = g; return g; }
@@ -251,9 +271,9 @@ namespace BuildAlimi
             { "레이드\\천상계제이계11", new Size(20, 20) },
             // 해골왕의방: 게임 화면 기둥 간격으로 잼 (그림 20px = 땅 1칸), 좌표 16,12 캐릭 위치와 맞음
             { "레이드\\해골왕의방", new Size(45, 22) },
-            // 용왕용마의침소: 정사각형 그림이지만 실제 맵은 가로로 긴 맵을 눌러 담은 것 (물건 아이콘은 크기 그대로)
-            //   그림의 용소녀 표시(223.75, 370) = 게임 좌표 44,34 (사용자 스샷: 캐릭 44,36, 용소녀 2칸 위) → 약 120×55
-            { "레이드\\용왕용마의침소", new Size(120, 55) },
+            // 용왕용마의침소: 게임 화면의 웅덩이 세 곳(107,30 · 123,24 · 42,35)이 그림 자리와 150×150에서 맞음 (2026-12-26)
+            //   그림의 용소녀 이름표는 실제 용소녀(44,34) 자리가 아님 — 그걸로 잰 120×55는 틀렸음 (120 넘으면 점이 사라짐)
+            { "레이드\\용왕용마의침소", new Size(150, 150) },
             // 난파선5: 무늬로는 75×60(8px)과 25×20(24px)이 거의 같은 점수라 75×60이 뽑힘. 다른 난파선 굴처럼 24px = 1칸 (좌표 20,11 캐릭 위치로 확인)
             { "난파선\\5굴", new Size(25, 20) },
             // 유적: 바닥 벽돌 한 장(약 12px)을 한 칸으로 잡아 2배 촘촘하게 뽑힘 (1굴 80×80 → 좌표 틀림, 사용자 확인).
@@ -291,7 +311,8 @@ namespace BuildAlimi
         static string SeenKey(string path)
         {
             string root = StagePics.Root.TrimEnd('\\') + "\\";
-            return path.StartsWith(root, StringComparison.OrdinalIgnoreCase) ? path.Substring(root.Length) : Path.GetFileName(path);
+            return path.StartsWith(root, StringComparison.OrdinalIgnoreCase) ? path.Substring(root.Length)
+                : WildMaps.Of(path) != null ? path : Path.GetFileName(path);   // 받아 온 지도는 굴그림의 같은 굴과 섞이지 않게
         }
 
         static Dictionary<string, Point> Seen()
@@ -524,6 +545,8 @@ namespace BuildAlimi
         // 내 위치 점 (그림 픽셀 좌표, 없으면 null) · 한 칸 크기(그림 픽셀)
         public PointF? Dot;
         public float DotTile;
+        // 출입구 (맵 전체 그림일 때만). NextStage = 빌드의 다음 굴 (금색)
+        public List<Portal> Exits; public Size ExitTiles; public int NextStage = -1;
         Rectangle lastAnchor;
 
         // 점만 바뀌었을 때 같은 자리에서 다시 그림
@@ -588,6 +611,8 @@ namespace BuildAlimi
                             ia.SetWrapMode(WrapMode.TileFlipXY); // 가장자리 번짐 방지
                             g.DrawImage(pic, dst, 0, 0, pic.Width, pic.Height, GraphicsUnit.Pixel, ia);
                         }
+                        if (Exits != null && Exits.Count > 0 && !ExitTiles.IsEmpty)
+                            using (var ff = new FontFamily(Theme.FontName)) Portals.Draw(g, dst, ExitTiles, Exits, NextStage, ff);
                         if (Dot.HasValue)
                         {
                             // 빨간 점 + 흰 테두리 (그림이 흐려도 점은 또렷하게)

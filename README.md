@@ -5,3 +5,6 @@
 ## 받기
 오른쪽 **Releases** 에서 최신 버전의 `YetbaBuildAlimi.zip` 을 받아 압축을 풀고 실행하세요.
 한 번 받은 뒤에는 실행할 때 새 버전을 알려줍니다.
+
+## 지도 출처
+- 제단·균열·갯바위 지도: [옛바도구](https://oldbaramtools.com)

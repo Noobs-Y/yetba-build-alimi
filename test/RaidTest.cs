@@ -65,6 +65,30 @@ static class RaidTest
                 }
             else Check(false, "흉노족5-19 에서 5를 못 찾음");
         }
+        // 글자 수가 비슷한 다른 방은 해골왕의방이 아님 (실제 캡처)
+        MapNames.NoSave = true; MapNames.ResetForTest(true);
+        foreach (string nm in new[] { "용노인의방", "소호의방" })
+            using (Bitmap bm = new Bitmap(Path.Combine(sd, "맵_" + nm + ".png")))
+            {
+                int n = MapDigits.NameOnlyChars(bm), k = b.MatchNamed(-1, n);
+                NameSig sig = MapNames.Extract(bm);
+                Check(sig != null && k == keys[1] && !MapNames.NamedFits("해골왕의방", sig), nm + " (" + n + "글자) → 글자 수로는 해골왕의방, 모양으로 걸러짐");
+            }
+        // 진짜 해골왕의방: 기억한 그림을 여러 크기로 그려도 그대로 알아봄
+        foreach (string row in MapNameDefaults.Rows)
+        {
+            if (!row.StartsWith("레이드|")) continue;
+            NameSig s = NameSig.Decode(row);
+            foreach (float z in new[] { 1.2f, 1.5f, 1.8f, 2.3f })
+                using (Bitmap small = new Bitmap(s.W, s.H)) using (Bitmap big = new Bitmap(460, 60))
+                {
+                    for (int y = 0; y < s.H; y++) for (int x = 0; x < s.W; x++) { int c = (int)(s.V[y * s.W + x] * 255); small.SetPixel(x, y, Color.FromArgb(c, c, c)); }
+                    using (Graphics gr = Graphics.FromImage(big)) { gr.Clear(Color.Black); gr.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBilinear; gr.DrawImage(small, 120, 10, s.W * z, s.H * z); }
+                    NameSig t = MapNames.Extract(big);
+                    Check(t != null && MapNames.NamedFits("해골왕의방", t), "해골왕의방 " + z + "배 → 그대로 (차이 " + MapNames.Diff(s, t).ToString("0.00") + ")");
+                }
+        }
+        Check(MapNames.NamedFits("해골왕의방", null) && MapNames.NamedFits("용왕용마의침소", null), "이름 그림을 못 떼면 예전처럼 글자 수로");
         Console.WriteLine(fail == 0 ? "ALL PASS" : fail + " FAIL");
         Environment.Exit(fail == 0 ? 0 : 1);
     }

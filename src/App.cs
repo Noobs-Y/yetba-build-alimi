@@ -303,7 +303,7 @@ namespace BuildAlimi
         bool picShow = true;
         string picPath;
         // 내 위치 점 (프로필 창 좌표를 읽어 굴 그림 위에 표시)
-        bool picDot = true;
+        bool picDot = true, picExit = true;
         Point lastCoord = new Point(-1, -1);
         string lastCoordPic;
         DateTime coordJumpAt = DateTime.MinValue; string coordJumpPic;   // 마지막으로 좌표가 뛴 때와 그때 그림
@@ -494,6 +494,7 @@ namespace BuildAlimi
         protected override void OnDeactivate(EventArgs e)
         {
             base.OnDeactivate(e);
+            ReleaseMoveKeys();
             CancelKeyPick();
         }
 
@@ -696,9 +697,16 @@ namespace BuildAlimi
             bool want = picShow && overlay.Visible && g != null
                 && (otherGround != null || overlay.Mode == OverlayForm.ModeShow || (curBuild == null && shownStage >= 0));   // 빌드 없거나 다른 사냥터여도 알아본 사냥터 굴 그림
             picPath = want ? StagePics.Find(g, PicStage, PicPlainToo) : null;
+            if (wildPath != null && picShow && overlay.Visible) picPath = wildPath;   // 목록에 없는 맵: 받아 둔 지도
             Bitmap b = StagePics.Load(picPath);
             if (b == null) { if (pic.Visible) pic.Hide(); return; }
             pic.SetPic(b);
+            pic.Exits = picExit ? Portals.For(picPath) : null;
+            PicGrid eg = pic.Exits != null ? PicGrid.For(picPath, b) : null;
+            pic.ExitTiles = eg != null && eg.Cur != null ? new Size(eg.Cur.Nx, eg.Cur.Ny) : Size.Empty;
+            // 금색 = 다음에 갈 굴로 가는 출입구. 빌드에 있는 굴이면 빌드의 다음 굴, 아니면(빌드 없음·다른 사냥터) 다음 번호 굴
+            bool byBuild = otherGround == null && curBuild != null && curBuild.Has(shownStage);
+            pic.NextStage = pic.Exits == null || picPath == wildPath ? -1 : Portals.Toward(g, PicStage, byBuild ? curBuild.NextStage(shownStage) : Portals.After(g, PicStage));
             if (!pic.Visible) pic.Show();
             PlacePic();
         }
@@ -963,7 +971,12 @@ namespace BuildAlimi
             int mw = 0, mh = 0;
             bool other = lastOtherMap && otherGround == null; // 예: 흉노족 빌드인데 만리장성4(모르는 맵) → 굴 그림 크기를 쓰면 안 됨
             string pg = PicGround;
-            if (pg != null && !other)
+            if (wildPath != null)
+            {
+                PicGrid g = PicGrid.For(wildPath, StagePics.Load(wildPath));
+                if (g != null && g.Cur != null) { mw = g.Cur.Nx; mh = g.Cur.Ny; }
+            }
+            else if (pg != null && !other)
             {
                 string path = StagePics.Find(pg, PicStage, PicPlainToo);
                 PicGrid g = path != null ? PicGrid.For(path, StagePics.Load(path)) : null;
@@ -1028,7 +1041,7 @@ namespace BuildAlimi
                 string name = "좌표_" + DateTime.Now.ToString("yyyyMMdd_HHmmss_fff") + ".png";
                 if (line != null) line.Save(Path.Combine(dir, name), ImageFormat.Png);
                 Rectangle r; lock (expLock) r = expRegion;
-                File.AppendAllText(Path.Combine(dir, "기록.txt"), (line != null ? name : "좌표_" + DateTime.Now.ToString("HHmmss_fff")) + "  " + why + "  (영역 " + r + ", 줄 " + ExpOcr.CoordLine(r.Size) + ")\r\n", Encoding.UTF8);
+                FailLog.Add(dir, (line != null ? name : "좌표_" + DateTime.Now.ToString("HHmmss_fff")) + "  " + why + "  (영역 " + r + ", 줄 " + ExpOcr.CoordLine(r.Size) + ")\r\n");
             }
             catch { }
         }
@@ -1181,12 +1194,38 @@ namespace BuildAlimi
             var dot = new ToolStripMenuItem("내 위치 점") { Checked = picDot, ForeColor = picDot ? Theme.Gold : Theme.Text, Padding = pd };
             dot.Click += delegate { picDot = !picDot; if (!picDot) { pic.Dot = null; pic.Redraw(); } SaveSettings(); };
             picMenu.Items.Add(dot);
+            var exits = new ToolStripMenuItem("출입구 표시") { Checked = picExit, ForeColor = picExit ? Theme.Gold : Theme.Text, Padding = pd };
+            exits.Click += delegate { picExit = !picExit; UpdatePic(); SaveSettings(); };
+            picMenu.Items.Add(exits);
             picMenu.Items.Add(new ToolStripSeparator());
 
             string g = curGround != null ? curGround.Name : "";
             var open = new ToolStripMenuItem("굴 그림 폴더 열기" + (g.Length > 0 ? "  (" + g + ")" : "")) { ForeColor = Theme.Text, Padding = pd };
             open.Click += delegate { OpenPicFolder(); };
             picMenu.Items.Add(open);
+
+            // 옛바도구 출처: 출처를 밝히는 조건으로 허락받음 → 옛바도구 그림(칸 수가 안 적힌 예전 그림)을 다 뺄 때 같이 지울 것
+            //   옛바지지 그림은 출처를 안 적어도 된다고 함 (적는다면 "바람비전", 2026-12-29)
+            if (WildMaps.Of(picPath) == null && WildMaps.SizeInName(picPath).IsEmpty)
+            {
+                var from = new ToolStripMenuItem("지도 출처: 옛바도구 (oldbaramtools.com)") { ForeColor = Theme.Text, Padding = pd };
+                from.Click += delegate { try { System.Diagnostics.Process.Start("https://oldbaramtools.com"); } catch { } };
+                picMenu.Items.Add(from);
+            }
+            if (WildMaps.On)
+            {
+                var cv = new ToolStripMenuItem(WildMaps.CaveRunning ? "받기 멈추기" : "굴 그림 한 번에 받기") { ForeColor = Theme.Text, Padding = pd };
+                cv.Click += delegate { CavesClick(); };
+                picMenu.Items.Add(cv);
+                if (!WildMaps.CaveRunning)
+                {
+                    var pt = new ToolStripMenuItem("출입구 좌표 받기") { ForeColor = Theme.Text, Padding = pd };
+                    pt.Click += delegate { PortalsClick(); };
+                    picMenu.Items.Add(pt);
+                }
+                if (WildMaps.CaveState.Length > 0) picMenu.Items.Add(new ToolStripMenuItem(WildMaps.CaveState) { Enabled = false, Padding = pd });
+            }
+            if (WildMaps.On) picMenu.Items.Add(new ToolStripMenuItem("지도 받기: " + (WildMaps.Status.Length > 0 ? WildMaps.Status : "켜짐, 목록에 없는 맵을 기다리는 중")) { Enabled = false, Padding = pd });
 
             // 지금 굴 상태 안내
             string info;
@@ -2003,7 +2042,7 @@ namespace BuildAlimi
                 var sb = new StringBuilder();
                 sb.AppendLine(name + "  경험치 못 읽음  (인정된 값=" + tracker.Current + ")");
                 foreach (string l in info.Lines) sb.AppendLine("    " + l);
-                File.AppendAllText(Path.Combine(dir, "기록.txt"), sb.ToString(), new UTF8Encoding(true));
+                FailLog.Add(dir, sb.ToString());
             }
             catch { }
         }
@@ -2064,6 +2103,7 @@ namespace BuildAlimi
             UpdateKeyTexts();
             picShow = cfg.Get("PicShow", "1") == "1";
             picDot = cfg.Get("PicDot", "1") == "1";
+            picExit = cfg.Get("PicExit", "1") == "1";
             tPicShow.Checked = picShow;
             string pg = cfg.Get("Page", PDash);
             if (Array.IndexOf(Pages, pg) >= 0) ShowPage(pg);
@@ -2146,6 +2186,7 @@ namespace BuildAlimi
             cfg.Set("PicShow", picShow ? "1" : "0");
             cfg.Set("Page", page);
             cfg.Set("PicDot", picDot ? "1" : "0");
+            cfg.Set("PicExit", picExit ? "1" : "0");
             cfg.Set("TodoShow", todoShow ? "1" : "0");
             cfg.Set("TodoX", todo.Left); cfg.Set("TodoY", todo.Top); cfg.Set("TodoW", todo.Width);
             if (todoList != null) cfg.Set("TodoState", todoList.StateText().Replace("\n", "\\n"));
@@ -2487,9 +2528,11 @@ namespace BuildAlimi
             if (curBuild != null && curBuild.HasNamed)
             {
                 int nm = curBuild.MatchNamed(res.Stage < 0 ? -1 : floor == 0 ? res.Stage : -2, res.NameChars);
+                if (nm >= 0 && !MapNames.NamedFits(StageCode.NameOf(nm), res.Name)) nm = -1;   // 글자 수만 같은 다른 방
                 if (nm >= 0) { stage = nm; res.Text = StageCode.NameOf(nm); }
             }
             bool ok = IsValid(stage);
+            NoteWild(bmp, res, StageCode.Make(floor, res.Stage), ok);
             if (tSaveFail.Checked && (!ok || lastCorrectedFrom != null)) SaveFailCapture(bmp, res, stage);
             preview.Ok = ok;
             preview.Image = bmp;
@@ -2557,16 +2600,8 @@ namespace BuildAlimi
                     + "  표시중=" + StageCode.Label(shownStage) + "  빌드=" + (curBuild != null ? curBuild.FullName : "없음"));
                 foreach (OcrCandidate c in res.Candidates)
                     sb.AppendLine("    [" + c.Variant + "] \"" + c.Text + "\" → " + c.Stage + (c.Weak ? " (글자로만 된 숫자)" : ""));
-                File.AppendAllText(Path.Combine(dir, "기록.txt"), sb.ToString(), new UTF8Encoding(true));
+                FailLog.Add(dir, sb.ToString());
 
-                // 너무 많이 쌓이지 않게 최근 200장만 유지
-                //   이름순으로 지우면 "좌표_"·"경험치_" 그림이 숫자 이름보다 뒤라 맵 이름 그림만 바로 지워졌음 → 오래된 순으로
-                FileInfo[] files = new DirectoryInfo(dir).GetFiles("*.png");
-                if (files.Length > 200)
-                {
-                    Array.Sort(files, delegate(FileInfo x, FileInfo y) { return x.LastWriteTime.CompareTo(y.LastWriteTime); });
-                    for (int i = 0; i < files.Length - 200; i++) files[i].Delete();
-                }
             }
             catch { }
         }
@@ -2576,6 +2611,7 @@ namespace BuildAlimi
             if (tracker.Hunting) EndHunt(); // 사냥 중에 끄면 그때까지 기록 저장
             running = false;
             SaveSettings();
+            ReleaseMoveKeys();
             try { Native.UnregisterHotKey(Handle, HotStart); Native.UnregisterHotKey(Handle, HotEnd); } catch { }
             overlay.Close();
             expOv.Close();
@@ -2609,6 +2645,7 @@ namespace BuildAlimi
                 }
                 if (!created) { MessageBox.Show("이미 실행 중입니다.", MainForm.AppTitle); return; }
                 MainForm.JustUpdated = updated;
+                OldPics.Clean(StagePics.Root);
                 if (updated) MainForm.AddedBuilds = BuildData.AddMissingDefaults(); // 화면 만들기(빌드목록 읽기) 전에
                 Updater.Cleanup();
                 if (args.Length == 2 && args[0] == "--snap") MainForm.SnapDir = args[1];

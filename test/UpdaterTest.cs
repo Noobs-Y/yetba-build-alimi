@@ -52,21 +52,21 @@ class UpdaterTest
         string baseUrl = "http://127.0.0.1:" + port;
         Updater.ApiUrl = baseUrl + "/repos/x/releases/latest";
         Updater.AllowedPrefix = baseUrl + "/dl/";
-        Ok("지금 버전", Updater.CurrentText == "1.0.0", Updater.CurrentText);
+        Ok("지금 버전", Updater.CurrentText == Updater.Short(typeof(Updater).Assembly.GetName().Version) && Updater.Current.Major >= 2, Updater.CurrentText);
 
         // 1) 새 버전 있음
-        json = "{\"tag_name\":\"v1.0.1\",\"body\":\"- 20굴 오인식 수정\\r\\n- 굴 그림 추가\",\"assets\":[" +
-               "{\"browser_download_url\":\"" + baseUrl + "/dl/v1.0.1/YetbaBuildAlimi.exe\"}," +
-               "{\"browser_download_url\":\"" + baseUrl + "/dl/v1.0.1/gulgrim.zip\"}," +
+        json = "{\"tag_name\":\"v99.0.1\",\"body\":\"- 20굴 오인식 수정\\r\\n- 굴 그림 추가\",\"assets\":[" +
+               "{\"browser_download_url\":\"" + baseUrl + "/dl/v99.0.1/YetbaBuildAlimi.exe\"}," +
+               "{\"browser_download_url\":\"" + baseUrl + "/dl/v99.0.1/gulgrim.zip\"}," +
                "{\"browser_download_url\":\"https://evil.example/dl/YetbaBuildAlimi.exe\"}]}";
         string err;
         UpdateInfo u = Updater.Check(out err);
-        Ok("새 버전 찾음", u != null && Updater.Short(u.Version) == "1.0.1", err);
+        Ok("새 버전 찾음", u != null && Updater.Short(u.Version) == "99.0.1", err);
         Ok("설명 읽음", u != null && u.Notes.Contains("20굴"), u != null ? u.Notes.Replace("\r\n", " / ") : null);
-        Ok("우리 저장소 주소만 씀", u != null && u.ExeUrl == baseUrl + "/dl/v1.0.1/YetbaBuildAlimi.exe", u != null ? u.ExeUrl : null);
+        Ok("우리 저장소 주소만 씀", u != null && u.ExeUrl == baseUrl + "/dl/v99.0.1/YetbaBuildAlimi.exe", u != null ? u.ExeUrl : null);
 
         // 2) 같은 버전 / 옛 버전이면 안내 안 함
-        json = "{\"tag_name\":\"v1.0.0\",\"assets\":[{\"browser_download_url\":\"" + baseUrl + "/dl/v1.0.0/YetbaBuildAlimi.exe\"}]}";
+        json = "{\"tag_name\":\"v" + Updater.CurrentText + "\",\"assets\":[{\"browser_download_url\":\"" + baseUrl + "/dl/v1.0.0/YetbaBuildAlimi.exe\"}]}";
         Ok("같은 버전이면 없음", Updater.Check(out err) == null, err);
         json = "{\"tag_name\":\"v0.9.5\",\"assets\":[]}";
         Ok("옛 버전이면 없음", Updater.Check(out err) == null, err);
@@ -83,7 +83,7 @@ class UpdaterTest
         File.WriteAllText(Path.Combine(dir, "빌드알리미설정.ini"), "Ground=제단", Encoding.UTF8);
         Directory.CreateDirectory(Path.Combine(dir, "굴그림", "제단"));
         File.WriteAllText(Path.Combine(dir, "굴그림", "제단", "1굴.png"), "내가 바꾼 그림");
-        u = new UpdateInfo { Version = new Version(1, 0, 1), ExeUrl = baseUrl + "/dl/v1.0.1/YetbaBuildAlimi.exe", PicsUrl = baseUrl + "/dl/v1.0.1/gulgrim.zip" };
+        u = new UpdateInfo { Version = new Version(1, 0, 1), ExeUrl = baseUrl + "/dl/v99.0.1/YetbaBuildAlimi.exe", PicsUrl = baseUrl + "/dl/v99.0.1/gulgrim.zip" };
         bool ok = Updater.Apply(u, exe, false, out err);
         Ok("교체 성공", ok, err);
         Ok("새 exe로 바뀜", File.Exists(exe) && File.ReadAllBytes(exe).Length == exeBytes.Length, null);

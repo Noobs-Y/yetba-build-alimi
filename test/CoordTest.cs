@@ -4,7 +4,7 @@ using System.IO;
 using BuildAlimi;
 
 // 내 위치 표시 테스트: 프로필 창 좌표 읽기 + 굴 그림 칸 계산
-// 사용법: CoordTest.exe <test\samples 폴더> <굴그림 폴더>
+// 사용법: CoordTest.exe <test\samples 폴더> <굴그림 폴더> <예전 그림 폴더: 백업_옛바도구그림>
 class CoordTest
 {
     static int fails = 0;
@@ -20,7 +20,7 @@ class CoordTest
 
     static int Main(string[] args)
     {
-        string samples = args[0], pics = args[1];
+        string samples = args[0], pics = args[1], olds = args[2]; Console.OutputEncoding = new System.Text.UTF8Encoding(false);
 
         Console.WriteLine("[좌표 읽기]");
         // 프로필 캡처 (개인 파일이라 저장소엔 없음 → 없으면 건너뜀)
@@ -84,12 +84,12 @@ class CoordTest
             new[] { "흉노족\\20굴.jpg", "20", "20" }, new[] { "제단\\1굴.png", "28", "32" }, new[] { "제단\\9굴.png", "42", "35" },
         };
         foreach (string[] c in first)
-            using (var b = new Bitmap(Path.Combine(pics, c[0])))
+            using (var b = new Bitmap(Path.Combine(c[0].StartsWith("제단") ? pics : olds, c[0])))
             {
                 PicGrid g = PicGrid.For(Path.Combine(pics, c[0]), b);
                 Check(c[0] + " 첫 후보 " + c[1] + "×" + c[2], g.Cur != null && g.Cur.Nx == int.Parse(c[1]) && g.Cur.Ny == int.Parse(c[2]), g.Status);
             }
-        string p16 = Path.Combine(pics, "흉노족", "16굴.jpg");
+        string p16 = Path.Combine(olds, "흉노족", "16굴.jpg");
         using (var b = new Bitmap(p16))
         {
             PicGrid g = PicGrid.For(p16, b);
@@ -164,10 +164,43 @@ class CoordTest
                 if (Math.Max(g.Cur.Nx, g.Cur.Ny) != (big ? 30 : 20)) Check("균열" + f + " 칸 수", false, g.Status);
             }
 
+        // 용왕용마의침소: 게임 화면에서 본 웅덩이 자리가 그림의 웅덩이 위, 120 넘는 좌표도 점이 나옴
+        using (var b = new Bitmap(Path.Combine(olds, "레이드", "용왕용마의침소.png")))
+        {
+            PicGrid g = PicGrid.For(Path.Combine(StagePics.Root, "레이드", "용왕용마의침소.png"), b);
+            foreach (int[] c in new[] { new[] { 107, 30 }, new[] { 123, 23 }, new[] { 42, 34 } })
+            {
+                PointF? q = g.ToPixel(c[0], c[1], true);
+                Color k = q.HasValue ? b.GetPixel((int)q.Value.X, (int)q.Value.Y) : Color.White;
+                Check("용왕용마 " + c[0] + "," + c[1] + " → 웅덩이 위", q.HasValue && k.R < 130, g.Status + " " + q + " " + k);
+            }
+            Check("용왕용마 125,34 (게임에서 읽힌 좌표) → 점 나옴", g.ToPixel(125, 34, true).HasValue, g.Status);
+        }
+
+        // 새 그림: 이름에 적힌 칸 수 그대로, 그림 전체 = 맵, 172굴 모두 하나씩
+        int sized = 0, wrong2 = 0, none2 = 0;
+        foreach (WildMaps.Cave c in WildMaps.AllCaves())
+        {
+            string dir = Path.Combine(pics, c.Ground), f = WildMaps.SizedFile(dir, c.File);
+            bool plain = File.Exists(Path.Combine(dir, c.File + ".jpg")) || File.Exists(Path.Combine(dir, c.File + ".png"));
+            if ((f != null) == plain) { none2++; Console.WriteLine("  " + c.Ground + " " + c.File); }
+            if (f == null) continue;
+            sized++;
+            using (var b = new Bitmap(f))
+            {
+                Size z = WildMaps.SizeInName(f); PicGrid g = PicGrid.For(Path.Combine(StagePics.Root, c.Ground, Path.GetFileName(f)), b);
+                PointF? q = g.ToPixel(z.Width - 1, z.Height - 1, true);
+                if (g.Cur.Nx != z.Width || g.Cur.Ny != z.Height || Math.Abs(g.Cur.Tx / g.Cur.Ty - 1) > 0.03 || !q.HasValue || Math.Abs(q.Value.X + g.Cur.Tx / 2 - b.Width) > 0.5 || g.ToPixel(z.Width, 0, true) != null) { wrong2++; Console.WriteLine("  " + f); }
+            }
+        }
+        Check("172굴 모두 그림이 하나씩", none2 == 0, "새 그림 " + sized + "장");
+        Check("새 그림 칸 수", sized == 113 && wrong2 == 0, "틀림 " + wrong2);
+
         // 모든 그림 분석 시간
         var sw = System.Diagnostics.Stopwatch.StartNew();
         int n = 0, ok = 0;
-        foreach (string f in Directory.GetFiles(pics, "*.*", SearchOption.AllDirectories))
+        foreach (string f in Directory.GetFiles(pics, "*.*", SearchOption.AllDirectories)) if (WildMaps.SizeInName(f).IsEmpty)   // 칸 수가 이름에 있는 그림은 분석 안 함
+           
             using (var b = new Bitmap(f)) { n++; if (PicGrid.Analyze(b).Cands.Count > 0) ok++; }
         Console.WriteLine("  그림 " + n + "장 중 칸 후보 찾음 " + ok + "장, 평균 " + (sw.ElapsedMilliseconds / Math.Max(1, n)) + "ms");
         Check("대부분 칸 후보 찾음", ok >= n - 3, ok + "/" + n);

@@ -83,7 +83,7 @@ namespace BuildAlimi
         readonly RowSwitch tClock = new RowSwitch { Text = "시계", Sub = "빌드 안내 위에 붙어요" };
         readonly RowSwitch tExp2 = new RowSwitch { Text = "사냥 기록", Sub = "획득 경험치 · 시간당" };
         readonly RowSwitch tKill = new RowSwitch { Text = "균열 처치 수", Sub = "균열 빌드에서만 나와요" };
-        readonly RowSwitch tPicShow = new RowSwitch { Text = "굴 그림", Sub = "맵 그림과 내 위치 점" };
+        readonly RowSwitch tPicShow = new RowSwitch { Text = "굴 그림", Sub = "제단·균열·갯바위 지도 출처: 옛바도구" };
         readonly RowSwitch tSkill = new RowSwitch { Text = "스킬 범위 칸", Sub = "내 캐릭 둘레 칸" };
         readonly RowSwitch tTodo = new RowSwitch { Text = "숙제 체크", Sub = "추가 · 수정은 숙제 창에서 바로" };
         readonly RowSwitch tPet = new RowSwitch { Text = "출력창 펫", Sub = PetSub };
